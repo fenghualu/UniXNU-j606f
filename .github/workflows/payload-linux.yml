@@ -6,6 +6,15 @@ name: payload-linux
 
 on:
   workflow_dispatch:
+    inputs:
+      reset_after:
+        description: "optional override for entry_probe_reset_after symbol (empty: board.toml)"
+        type: string
+        default: ""
+      reset_before:
+        description: "optional override for the reset-before flag (true/false, empty: board.toml)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -49,6 +58,20 @@ jobs:
           mkdir -p prev
           gh run download 51972726308 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
           ls -la prev/kernel/kernel.macho
+
+      - name: apply probe overrides
+        if: ${{ inputs.reset_after != '' }}
+        working-directory: device
+        env:
+          PROBE_AFTER: ${{ inputs.reset_after }}
+          PROBE_BEFORE: ${{ inputs.reset_before }}
+        run: |
+          sed -i "s/^entry_probe_reset_after = .*/entry_probe_reset_after = \"$PROBE_AFTER\"/" board.toml
+          sed -i '/^entry_probe_reset_before = /d' board.toml
+          if [ "$PROBE_BEFORE" = "true" ]; then
+            sed -i '/^entry_probe_reset_after = /a entry_probe_reset_before = true' board.toml
+          fi
+          grep -n 'entry_probe_reset' board.toml
 
       - name: build payload
         working-directory: device
