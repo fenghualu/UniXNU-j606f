@@ -21,7 +21,7 @@ on:
         options: ["4k"]
         default: "4k"
       unixnu_ref:
-        description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
+        description: "UniXNU core ref (empty: match this branch if it exists on gta4lunix/UniXNU, else main)"
         type: string
         default: ""
 
@@ -60,7 +60,7 @@ jobs:
               echo "main"
             fi
           }
-          UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
+          UNIXNU_REF=$(resolve_ref "gta4lunix/UniXNU" "$INPUT_UNIXNU_REF")
           EFFECTIVE_PAGE="$PAGE_INPUT"
           case "$OS_INPUT" in
             17)
@@ -87,7 +87,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: UniXNU/UniXNU
+          repository: gta4lunix/UniXNU
           ref: ${{ steps.refs.outputs.unixnu_ref }}
           path: UniXNU
           submodules: recursive
@@ -143,9 +143,6 @@ jobs:
             [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
           done
           [ "$ok" = 1 ]
-
-      - name: adapt XNU boot-progress patch for SM6115 17.7.11
-        run: cp device/patches/xnu/zzz-boot-progress.patch UniXNU/patches/xnu/zzz-boot-progress.patch
 
       - name: package
         working-directory: device
