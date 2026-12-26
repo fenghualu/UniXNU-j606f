@@ -144,6 +144,9 @@ jobs:
           done
           [ "$ok" = 1 ]
 
+      - name: adapt XNU boot-progress patch for SM6115 17.7.11
+        run: cp device/patches/xnu/zzz-boot-progress.patch UniXNU/patches/xnu/zzz-boot-progress.patch
+
       - name: package
         working-directory: device
         env:
