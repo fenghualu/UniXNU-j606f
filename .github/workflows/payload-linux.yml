@@ -65,6 +65,6 @@ jobs:
           retention-days: 3
           if-no-files-found: error
           path: |
-            out/j606f/*/j606f/payload/payload.img
-            out/j606f/*/j606f/payload/payload.json
-            out/j606f/*/j606f/logs/payload*.log
+            UniXNU/out/j606f/*/j606f/payload/payload.img
+            UniXNU/out/j606f/*/j606f/payload/payload.json
+            UniXNU/out/j606f/*/j606f/logs/payload*.log
