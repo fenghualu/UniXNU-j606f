@@ -59,6 +59,7 @@ config = "j606f"
 dsc = "Platforms/Lenovo/j606fPkg/j606f.dsc"
 fd = "Build/j606fPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 preflight = ["scripts/check-j606f.py", "scripts/prepare-j606f-boot-dtb.py"]
+patches = ["MuPatches/j606f-crash-summary.patch"]
 submodules = [
   "Common/Mu",
   "Common/Mu_OEM_Sample",
