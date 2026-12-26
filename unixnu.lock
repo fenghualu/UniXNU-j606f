@@ -10,7 +10,7 @@ commit = "e45fbe30a7879e0b16e26dddb78538f1b00e0bff"
 commit = "11fba65b12d8830630e248dfa8344caf8b065f26"
 
 [source."edk2"]
-commit = "cfb93724a06ff86ff5ba971413368a7809ee42a5"
+commit = "6500085b307d2ff2b3631d58a53a48e6719a3a32"
 
 [source."libdispatch"]
 commit = "30fe6a7d945340ce69cef121132f049e810089a5"
