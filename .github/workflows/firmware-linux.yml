@@ -1,0 +1,75 @@
+name: firmware-linux
+
+# Firmware-only EDK II build on a Linux runner: same UEFI FD as the package
+# workflow, without waiting for the busy macOS pool. The XNU kernel and payload
+# are untouched (use the artifacts from the last successful package run).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: gta4lunix/UniXNU
+          path: UniXNU
+          submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: fenghualu/uefi-j606f
+          path: uefi-j606f
+          token: ${{ secrets.UEFI_REPO_TOKEN || github.token }}
+
+      - name: tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm make gcc uuid-dev device-tree-compiler python3
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          pick() {
+            local name="$1"
+            for cand in "$name" "$name-18" "$name-19" "$name-20"; do
+              if command -v "$cand" >/dev/null 2>&1; then
+                command -v "$cand"
+                return 0
+              fi
+            done
+            ls /usr/bin/"$name"* 2>/dev/null | head -n 1
+          }
+          for name in clang llvm-lib llvm-rc lld-link; do
+            src="$(pick "$name")"
+            [ -n "$src" ] && [ -x "$src" ] || { echo "missing tool: $name" >&2; exit 1; }
+            ln -sf "$src" "$TOOLCHAIN_DIR/$name"
+            echo "linked $name -> $src"
+          done
+          "$TOOLCHAIN_DIR/clang" --version | head -n 1
+          "$TOOLCHAIN_DIR/lld-link" --version | head -n 1
+          for t in clang lld-link llvm-lib llvm-rc make gcc python3 git; do
+            command -v "$t" >/dev/null 2>&1 || [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing: $t"; exit 1; }
+          done
+
+      - name: build firmware
+        working-directory: device
+        env:
+          CLANG_BIN: ${{ github.workspace }}/uefi-toolchain/
+        run: |
+          python3 ../UniXNU/unixnu build firmware -D . --uefi ../uefi-j606f --clang-bin "$CLANG_BIN"
+
+      - name: upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: j606f-firmware
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/j606f/*/j606f/firmware/SILICIUM_UEFI.fd
+            out/j606f/*/j606f/logs/firmware.log
