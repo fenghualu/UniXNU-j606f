@@ -118,9 +118,26 @@ title = "UniXNU j606f"
 # Single ADT range for the hardware DTS: 6 GiB from 0x40000000 with the
 # 0x7c900000..0x80000000 hole included (see dts/j606f.dts).
 dram_size = "0x180000000"
-# Conservative bring-up command line. Board init services (display, touch,
-# storage, power, audio, Wi-Fi) add their own switches once implemented.
-kernel_args = ["-v", "serial=3", "debug=0x14e", "keepsym=1"]
+# Bring-up command line: kernel diagnostics plus the SM6115 CPU set proven by
+# the gta4l reference port (EL1 virtual timer PPI 3 = INTID 19; secondary CPUs
+# opt-in through sheng-smp; IPIs via software-pended SPIs). Display/touch/
+# storage/power/audio/Wi-Fi switches are added once implemented.
+kernel_args = [
+  "-v",
+  "serial=3",
+  "debug=0x14e",
+  "keepsym=1",
+  "armcpu-timer-intid=19",
+  "sheng-smp=1",
+  "cpus=8",
+  "armcpu-self-ipi=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-spi-ipi-base=536",
+]
+# Patch the payload copy of the kernel with the entry probe and panic screen so
+# early kernel failures are drawn on the framebuffer (blue = MMU-off entry,
+# magenta = before MMU on, panic text on panic).
+panic_screen = true
 
 [payload.adt]
 # iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the
