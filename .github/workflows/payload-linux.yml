@@ -54,7 +54,6 @@ jobs:
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: "00000001"
-          UNIXNU_PROGRESS_BANDS: "1"
         run: |
           python3 ../UniXNU/unixnu build payload -D . --uefi ../uefi-j606f \
             --kernel ../prev/kernel/kernel.macho --unique-chip-id 00000001
