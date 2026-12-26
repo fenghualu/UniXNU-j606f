@@ -71,5 +71,4 @@ jobs:
           retention-days: 3
           if-no-files-found: error
           path: |
-            out/j606f/*/j606f/firmware/SILICIUM_UEFI.fd
-            out/j606f/*/j606f/logs/firmware.log
+            uefi-j606f/Build/j606fPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd
