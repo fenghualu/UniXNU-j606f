@@ -3,20 +3,3 @@ name = "sm6115"
 kind = "soc"
 git = "https://github.com/gta4lunix/UniXNU-sm6115-common"
 commit = "4137c1c1fbe2b3693e5a61985fd01bbacc8fdabc"
-
-# Newer mu_basecore than the UniXNU core pin: the Mu-Silicium mu_plus pin
-# (e9bae897, 2026-12-14) uses DEVICE_STATE_PLATFORM_MODE_8..10, added to
-# MdeModulePkg/Include/Library/DeviceStateLib.h on 2026-12-11.
-[[source]]
-name = "edk2"
-kind = "refer"
-git = "https://github.com/microsoft/mu_basecore.git"
-ref = "release/202608"
-commit = "6500085b307d2ff2b3631d58a53a48e6719a3a32"
-submodules = [
-  "MdePkg/Library/BaseFdtLib/libfdt",
-  "MdePkg/Library/MipiSysTLib/mipisyst",
-  "BaseTools/Source/C/BrotliCompress/brotli",
-  "MdeModulePkg/Library/BrotliCustomDecompressLib/brotli",
-  "SecurityPkg/DeviceSecurity/SpdmLib/libspdm",
-]
