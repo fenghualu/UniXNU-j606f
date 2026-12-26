@@ -149,20 +149,15 @@ jobs:
         env:
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
           GITHUB_TOKEN: ${{ github.token }}
-          OS_PROFILE: ${{ inputs.os }}
-          PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
+          OS_PROFILE: ${{ steps.refs.outputs.os_dir }}
         run: |
           if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
             export UNIXNU_LAB_PASSWORD="password"
             echo "::warning::UNIXNU_LAB_PASSWORD is not set; using public default password 'password' for user 'unixnu'. Change it after first login!"
           fi
-          # Remove --skip-extract once scripts/extract-files.py and proprietary-files.txt @fetch entries are configured.
           scripts/package.sh \
             --os "$OS_PROFILE" \
-            --page-size "$PAGE_SIZE" \
-            --unixnu ../UniXNU \
-            --uefi ../uefi-j606f \
-            --skip-extract
+            --uefi ../uefi-j606f
 
       - name: images
         uses: actions/upload-artifact@v4
