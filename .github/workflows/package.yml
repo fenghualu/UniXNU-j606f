@@ -21,7 +21,7 @@ on:
         options: ["4k"]
         default: "4k"
       unixnu_ref:
-        description: "UniXNU core ref (empty: match this branch if it exists on gta4lunix/UniXNU, else main)"
+        description: "UniXNU core ref (empty: match this branch if it exists on fenghualu/UniXNU, else main)"
         type: string
         default: ""
       runner:
@@ -65,7 +65,7 @@ jobs:
               echo "main"
             fi
           }
-          UNIXNU_REF=$(resolve_ref "gta4lunix/UniXNU" "$INPUT_UNIXNU_REF")
+          UNIXNU_REF=$(resolve_ref "fenghualu/UniXNU" "$INPUT_UNIXNU_REF")
           EFFECTIVE_PAGE="$PAGE_INPUT"
           case "$OS_INPUT" in
             17)
@@ -92,7 +92,7 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: gta4lunix/UniXNU
+          repository: fenghualu/UniXNU
           ref: ${{ steps.refs.outputs.unixnu_ref }}
           path: UniXNU
           submodules: recursive

@@ -20,7 +20,7 @@ jobs:
           path: device
       - uses: actions/checkout@v4
         with:
-          repository: gta4lunix/UniXNU
+          repository: fenghualu/UniXNU
           path: UniXNU
           submodules: recursive
       - uses: actions/checkout@v4
