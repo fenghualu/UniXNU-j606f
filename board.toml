@@ -1,0 +1,159 @@
+schema_version = 2
+
+[board]
+name = "j606f"
+soc = "SM6115"
+soc_source = "sm6115"
+os_profile = "ipados-17.7.11-21H461"
+description = "Lenovo Tab P11 (TB-J606F)"
+kit = "j606f"
+
+[arch]
+# SM6115 baseline: 4 KiB CPU pages. iPadOS 17.7.11 only builds as 4 KiB pages.
+page_size = 4096
+
+[components]
+# SM6115 component set carried over from the SM6115 reference (gta4l); board
+# drivers for display, touch, storage, power, audio and Wi-Fi are added as the
+# port progresses.
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "RamBlock",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "QcomGeniSpi",
+]
+
+[kernel]
+defconfig = "j606f_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm6115.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+# Full ordered archive plan: setting this array replaces the architecture
+# profile's list, so every inherited generic entry is repeated here and the
+# additional selected kernel-stage components are appended in link order.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  "component:RamBlock",
+  "build-mockfs-fixture.py",
+  "build-libpthread-kernel.py",
+  "component:AppleKeyStoreState",
+]
+
+[device_tree]
+source = "device:dts/j606f.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+# Stage 2: the j606f Mu-Silicium checkout with the UniXNU and DarwinBoot
+# modules integrated (see docs/porting/uefi-firmware.md).
+config = "j606f"
+dsc = "Platforms/Lenovo/j606fPkg/j606f.dsc"
+fd = "Build/j606fPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+preflight = ["scripts/check-j606f.py", "scripts/prepare-j606f-boot-dtb.py"]
+submodules = [
+  "Common/Mu",
+  "Common/Mu_OEM_Sample",
+  "Silicium-ACPI",
+  "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl",
+]
+packages = [
+  "{uefi}",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{uefi}/Platforms/Lenovo",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Silicium-ACPI",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+  "{edk2}",
+]
+
+[firmware.defines]
+ENABLE_SECUREBOOT = "1"
+DEVICE_MODEL = "j606f"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
+BUILDID_STRING = "j606f-research"
+
+[bootimg]
+# Stage 2: a firmware preflight script (scripts/prepare-j606f-boot-dtb.py)
+# stages the compiled board FDT here before the boot image is packed.
+dtb = "build/j606f/boot.dtb"
+
+[bootimg.image]
+# Android boot image header v1, matching the J606F board config and the
+# SM6115 BoomShim load address.
+base = 0x40000000
+kernel_offset = 0x00008000
+ramdisk_offset = 0x01000000
+tags_offset = 0x00000100
+pagesize = 4096
+
+[[bootimg.dtb_node]]
+path = "/chosen/framebuffer@5c000000"
+props = [
+  { name = "reg", type = "x", value = ["0x0", "0x5c000000", "0x0", "0x00927c00"] },
+  { name = "width", type = "i", value = 1200 },
+  { name = "height", type = "i", value = 2000 },
+  { name = "stride", type = "i", value = 4800 },
+  { name = "format", type = "s", value = "a8r8g8b8" },
+]
+
+[payload]
+volume = "J606FESP"
+size_mib = 80
+loader = "firmware"
+title = "UniXNU j606f"
+# Single ADT range for the hardware DTS: 6 GiB from 0x40000000 with the
+# 0x7c900000..0x80000000 hole included (see dts/j606f.dts).
+dram_size = "0x180000000"
+# Conservative bring-up command line. Board init services (display, touch,
+# storage, power, audio, Wi-Fi) add their own switches once implemented.
+kernel_args = ["-v", "serial=3", "debug=0x14e", "keepsym=1"]
+
+[payload.adt]
+# iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the
+# build (--unique-chip-id / UNIXNU_UNIQUE_CHIP_ID).
+chip_id = "8011"
+unique_chip_id = "required"
+
+[package]
+# The UniXNU checkout, relative to this repository: scripts/package.sh reads it.
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-17.7.11-21H461" = "j606f_defconfig"
+
+# 17.7.11 (21H461) iPad7,1 / j120ap identity for host lockdown pairing.
+[adt.chosen.u32]
+board-id = 12
+security-domain = 1
+
+# The Tab P11 has no mechanical Home button: hold is power, voldown/volup are
+# the volume rocker. MobileGestalt/SpringBoard then use gesture unlock.
+[adt.buttons]
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
+
+# SM6115 has no system-suspend path yet; keep the CPUs out of a sleep the
+# kernel cannot resume from (to be verified on hardware).
+[adt.defaults.u32]
+sleep-disabled = 1

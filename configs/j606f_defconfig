@@ -1,0 +1,21 @@
+# Lenovo Tab P11 (TB-J606F), Qualcomm SM6115P (SD662), 4 KiB CPU pages.
+# Kernel configuration: CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build script.
+CONFIG_XNU_BUILD_ARCHIVES=y
+CONFIG_XNU_ARM64_16K_PAGES=n
+# SM6115 uses Cortex-A73/A53 (ARMv8.0), which do not implement PAN.
+CONFIG_XNU_NATIVE_PAN=n
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_DT_PANIC_REGION=y
+# Source-built security baseline shared with the SM6115 reference port.
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_SOURCE_MOCKFS=y
+CONFIG_XNU_NATIVE_AES=y
+CONFIG_XNU_TRUST_CACHE_RUNTIME=y
+CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+# No board-specific storage/display/input archives exist yet. UFS is disabled
+# in the shared SM6115 DTSI while the storage adapter is unimplemented.
+# CONFIG_XNU_NATIVE_UFS is not set
