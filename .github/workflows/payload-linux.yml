@@ -33,7 +33,14 @@ jobs:
       - name: tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y mtools device-tree-compiler python3
+          sudo apt-get install -y mtools device-tree-compiler python3 clang llvm lld
+          for t in llvm-nm llvm-objcopy llvm-objdump llvm-readobj llvm-lipo; do
+            src="$(command -v "$t" || command -v "$t-18" || true)"
+            [ -n "$src" ] && sudo ln -sf "$src" "/usr/local/bin/$t"
+          done
+          command -v llvm-nm
+          command -v llvm-objcopy
+          clang --version | head -n 1
 
       - name: fetch prelinked kernel
         env:
