@@ -148,6 +148,7 @@ jobs:
         working-directory: device
         env:
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID || '00000001' }}
           GITHUB_TOKEN: ${{ github.token }}
           OS_PROFILE: ${{ steps.refs.outputs.os_dir }}
         run: |
