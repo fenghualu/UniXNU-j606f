@@ -18,7 +18,8 @@
     memory@40000000 {
         device_type = "memory";
         // Single ADT range; see the file header for the three live banks.
-        reg = <0 0x40000000 0 0x180000000>;
+        // 0x180000000 as two 32-bit size cells: high 0x1, low 0x80000000.
+        reg = <0 0x40000000 0x1 0x80000000>;
     };
 
     wlan {
