@@ -127,9 +127,18 @@ kernel_args = ["-v", "serial=3", "debug=0x14e", "keepsym=1"]
 chip_id = "8011"
 unique_chip_id = "required"
 
+[userdata]
+# Measured from the live TB-J606F GPT (512-byte logical sectors, UFS LUN sda):
+# userdata starts at LBA 26106176 and spans 214853272 sectors (~102.45 GiB).
+first_lba = 26106176
+last_lba = 240959447
+lba_bytes = 512
+
 [package]
 # The UniXNU checkout, relative to this repository: scripts/package.sh reads it.
 unixnu = "../UniXNU"
+# Measured BOOT_a / BOOT_b partition size: 196608 sectors * 512 bytes.
+boot_partition_bytes = 100663296
 
 [package.defconfig]
 "ipados-17.7.11-21H461" = "j606f_defconfig"
