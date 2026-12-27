@@ -16,6 +16,8 @@ CONFIG_XNU_NATIVE_AES=y
 CONFIG_XNU_TRUST_CACHE_RUNTIME=y
 CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
-# No board-specific storage/display/input archives exist yet. UFS is disabled
-# in the shared SM6115 DTSI while the storage adapter is unimplemented.
+# No storage/display/input driver archives exist yet. UFS is disabled in the
+# shared SM6115 DTSI while the storage adapter is unimplemented.
 # CONFIG_XNU_NATIVE_UFS is not set
+# Board read-only UFS/GCC/SMMU diagnostic probe (package/J606fUfsProbe.c).
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a"
