@@ -137,8 +137,8 @@ kernel_args = [
 # magenta = before MMU on, panic text on panic).
 panic_screen = true
 
-# Next diagnostic step: place a reset probe BEFORE the _PE_init_platform call
-# in _arm_init; an immediate PSCI reset means the kernel reached that site.
+# Panic screen (and its helper code) lives in a dedicated zero-filled cave in
+# __TEXT_EXEC padding, large enough for the full screen routine.
 entry_probe_panic_cave = "0xfffffff007a15cd0"
 
 [payload.adt]
