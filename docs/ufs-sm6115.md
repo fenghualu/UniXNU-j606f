@@ -124,7 +124,19 @@ Query, SSU, TUR and READ CAPACITY(10) all succeeded; READ CAPACITY returned
 `last=0x01cb97ff`, `blk=0x1000` (30,119,936 × 4096 = 123,371,257,856 B),
 exactly matching the measured LUN 0 `sda` size. The GPT check failed only
 because `rd_cdb` requested LBA 0 (protective MBR) instead of LBA 1 (primary
-GPT header); corrected to LBA 1 for the next run.
+GPT header); corrected to LBA 1 in commit `9832869`.
+
+Phase-2 verified run (run 52128525884, 2026-12-27, commit `9832869`): all
+commands succeeded (`nop=0/2000`, `qry=0`, `pb=0x11`, `pa=0x11`,
+`ssu=0/00/00`, `tur=0/00/00`, `rc=0/00/00`, `hd=0/00/00`, `ent=0/00/00`).
+Static DMA buffer `phys=0x6b938000` (below 4 GiB, contiguous), GPT header
+signature `0x20494645:0x54524150` = `EFI PART`, `cnt=0x20`, `esz=0x80`,
+`elba=2`, `usable=6..0x1cb97fa`, and `userdata` found at GPT index `0xe`
+(4 KiB LBA `0x31cb28..0x1cb97fa` = 3,263,272..30,119,930, 110,004,875,264 B),
+matching the Android `sda15` geometry in `board.toml`. This proves the
+firmware-left controller can be adopted and read from XNU with no GCC or
+SMMU reprogramming: implement the production SM6115 UFS provider on this
+exact sequence.
 
 ## Diagnostic probe (read-only)
 
@@ -146,12 +158,12 @@ Linux-built FD (`shim + FD` gzip + DTB, `mkbootimg` v1) before flashing/booting.
 
 ## Next steps
 
-1. Read back the UFS HC capabilities/HCS/HCE, link state (DME_GET `PA_TxGear`,
-   `PA_RxGear`, `PA_PWRMode`, `PA_HSSeries`) and clock/GDSC state via a
-   read-only SM6115 probe (either in UEFI or in the kernel before enabling
-   `CONFIG_XNU_NATIVE_UFS`).
-2. Adapt the ShengUfs constants/takeover for GCC 0x1400000, HC 0x4804000,
-   stream 0x100 / SMMU-500, and verify capacity/GPT/known-block reads.
+1. Done: phase-1 register snapshot and phase-2 read-only capacity/GPT probe
+   verified on hardware (see the two measured sections above).
+2. Implement the production SM6115 UFS provider using the verified firmware
+   adopt sequence (GCC 0x1400000, HC 0x4804000, SMMU global bypass / stream
+   0x100), then expose LUN 0 through IOKit and verify capacity/GPT/known-block
+   reads from the XNU storage stack.
 3. Build an iPadOS 17.7.11 OS/SystemOS root image (see gta4l
    `docs/building.md` and `configs`/`userdata` policy) and decide where it
    lives: a dedicated GPT partition (never an Android partition) for
