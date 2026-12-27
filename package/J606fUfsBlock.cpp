@@ -24,8 +24,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOPlatformExpert.h>
-#include <IOKit/storage/IOBlockStorageDevice.h>
-#include <IOKit/storage/IOStorage.h>
+#include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSString.h>
 #include <kern/debug.h>
@@ -61,6 +60,7 @@ static uint64_t j606f_ud_first;
 static uint64_t j606f_ud_last;
 static uint32_t j606f_block_size;
 static bool j606f_ready;
+static uint32_t j606f_attached;
 static bool j606f_writable;
 static uint32_t j606f_read_errors;
 static uint32_t j606f_write_errors;
@@ -386,44 +386,23 @@ j606f_discover_userdata(uint64_t *first, uint64_t *last)
 	return false;
 }
 
-class J606fUfsBlock : public IOBlockStorageDevice {
+// IOKit lifecycle. The original IOStorageFamily/IOBlockStorageDevice ABI is
+// not present in the public-source kernel: binding an IOBlockStorageDevice
+// subclass requires a kernelcache interface audit for the original metaclass
+// and vtable (see docs/ufs-sm6115.md). Until that audit is available this
+// provider is an IOService that owns the UFS transport, parses LUN 0 GPT and
+// exposes a C read ABI for kernel-stage verification, publishing its geometry
+// in the IOKit registry.
+class J606fUfsBlock : public IOService {
 	OSDeclareDefaultStructors(J606fUfsBlock)
 public:
 	IOService *probe(IOService *provider, SInt32 *score) override;
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
 	void free() override;
-
-	IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
-	    UInt64 nblks, IOStorageAttributes *attributes,
-	    IOStorageCompletion *completion) override;
-	IOReturn doEjectMedia() override;
-	IOReturn doFormatMedia(UInt64 byteCapacity) override;
-	UInt32 doGetFormatCapacities(UInt64 *capacities,
-	    UInt32 capacitiesMaxCount) const override;
-	char *getVendorString() override;
-	char *getProductString() override;
-	char *getRevisionString() override;
-	char *getAdditionalDeviceInfoString() override;
-	IOReturn reportBlockSize(UInt64 *blockSize) override;
-	IOReturn reportEjectability(bool *isEjectable) override;
-	IOReturn reportMaxValidBlock(UInt64 *maxBlock) override;
-	IOReturn reportMediaState(bool *mediaPresent, bool *changedState) override;
-	IOReturn reportRemovability(bool *isRemovable) override;
-	IOReturn reportWriteProtection(bool *isWriteProtected) override;
-	IOReturn doSynchronizeCache() override;
-	IOReturn getWriteCacheState(bool *enabled) override;
-	IOReturn setWriteCacheState(bool enabled) override;
-	IOReturn doUnmap(IOBlockStorageDeviceExtent *extents,
-	    UInt32 extentsCount, IOStorageUnmapOptions options) override;
-	IOReturn doSynchronize(UInt64 block, UInt64 nblks,
-	    IOStorageSynchronizeOptions options) override;
-	IOReturn doGetProvisionStatus(UInt64 block, UInt64 nblks,
-	    UInt32 *extentsCount, IOBlockStorageProvisionDeviceExtent *extents,
-	    IOStorageGetProvisionStatusOptions options) override;
 };
 
-OSDefineMetaClassAndStructors(J606fUfsBlock, IOBlockStorageDevice)
+OSDefineMetaClassAndStructors(J606fUfsBlock, IOService)
 
 IOService *
 J606fUfsBlock::probe(IOService *provider, SInt32 *score)
@@ -516,14 +495,14 @@ J606fUfsBlock::start(IOService *provider)
 		panic("J606F-UFS block: GPT userdata not found last=%08x", last_lba);
 	}
 	j606f_ready = true;
-
-	if (!IOBlockStorageDevice::start(provider)) {
+	j606f_attached = 1;
+	if (!IOService::start(provider)) {
 		return false;
 	}
-	setProperty(kIOMaximumBlockCountReadKey, (unsigned long long)J606F_MAX_CHUNK, 32);
-	setProperty(kIOMaximumByteCountReadKey,
-	    (unsigned long long)(J606F_MAX_CHUNK * J606F_BLOCK), 32);
-	setProperty(kIOMaximumSegmentCountReadKey, (unsigned long long)1, 32);
+	setProperty("j606f-ufs-userdata-first-lba", (unsigned long long)j606f_ud_first, 64);
+	setProperty("j606f-ufs-userdata-last-lba", (unsigned long long)j606f_ud_last, 64);
+	setProperty("j606f-ufs-block-size", (unsigned long long)j606f_block_size, 64);
+	setProperty("j606f-ufs-read-only", j606f_writable ? kOSBooleanFalse : kOSBooleanTrue);
 	registerService();
 
 	if (diag) {
@@ -552,7 +531,8 @@ void
 J606fUfsBlock::stop(IOService *provider)
 {
 	j606f_ready = false;
-	IOBlockStorageDevice::stop(provider);
+	j606f_attached = 0;
+	IOService::stop(provider);
 }
 
 void
@@ -569,171 +549,49 @@ J606fUfsBlock::free()
 		IOLockFree(j606f_gate);
 		j606f_gate = nullptr;
 	}
-	IOBlockStorageDevice::free();
+	IOService::free();
 }
 
-IOReturn
-J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
-    UInt64 nblks, IOStorageAttributes *attributes,
-    IOStorageCompletion *completion)
+extern "C" {
+uint32_t j606f_ufs_block_attached(void) { return j606f_attached; }
+int j606f_ufs_block_geometry(uint64_t *first, uint64_t *last, uint32_t *block_size)
 {
-	(void)attributes;
-	if (!buffer || !completion || !completion->action || nblks == 0) {
-		return kIOReturnBadArgument;
-	}
-	bool write = (buffer->getDirection() == kIODirectionOut);
-	if (write && !j606f_writable) {
-		return kIOReturnNotWritable;
-	}
-	UInt64 capacity = j606f_ud_last - j606f_ud_first + 1ULL;
-	if (!j606f_ready || block >= capacity || nblks > capacity - block ||
-	    (UInt64)buffer->getLength() < nblks * (UInt64)j606f_block_size) {
-		return kIOReturnBadArgument;
-	}
-	uint8_t *bounce = (uint8_t *)IOMallocAligned(J606F_DATA_BYTES, PAGE_SIZE);
-	if (!bounce) {
-		return kIOReturnNoMemory;
-	}
-	IOReturn status = kIOReturnSuccess;
-	UInt64 done = 0;
-	UInt64 abs = j606f_ud_first + block;
-	IOLockLock(j606f_gate);
-	while (done < nblks && status == kIOReturnSuccess) {
-		UInt64 chunk = nblks - done;
-		if (chunk > J606F_MAX_CHUNK) {
-			chunk = J606F_MAX_CHUNK;
-		}
-		if (write) {
-			buffer->readBytes(done * (UInt64)j606f_block_size, bounce,
-			    chunk * (UInt64)j606f_block_size);
-			if (!j606f_io_blocks(abs + done, (uint32_t)chunk, bounce, true)) {
-				j606f_write_errors++;
-				status = kIOReturnIOError;
-				break;
-			}
-		} else {
-			if (!j606f_io_blocks(abs + done, (uint32_t)chunk, bounce, false)) {
-				j606f_read_errors++;
-				status = kIOReturnIOError;
-				break;
-			}
-			buffer->writeBytes(done * (UInt64)j606f_block_size, bounce,
-			    chunk * (UInt64)j606f_block_size);
-		}
-		done += chunk;
-	}
-	IOLockUnlock(j606f_gate);
-	IOFree(bounce, J606F_DATA_BYTES);
-	completion->action(completion->target, completion->parameter,
-	    status, done * (UInt64)j606f_block_size);
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::doEjectMedia() { return kIOReturnUnsupported; }
-IOReturn J606fUfsBlock::doFormatMedia(UInt64 byteCapacity)
-{
-	(void)byteCapacity;
-	return kIOReturnUnsupported;
-}
-
-UInt32
-J606fUfsBlock::doGetFormatCapacities(UInt64 *capacities,
-    UInt32 capacitiesMaxCount) const
-{
-	if (!capacities || capacitiesMaxCount < 1) {
+	if (!j606f_ready || !first || !last || !block_size) {
 		return 0;
 	}
-	capacities[0] = (j606f_ud_last - j606f_ud_first + 1ULL) * (UInt64)j606f_block_size;
+	*first = j606f_ud_first;
+	*last = j606f_ud_last;
+	*block_size = j606f_block_size;
 	return 1;
 }
-
-char *J606fUfsBlock::getVendorString() { return (char *)"Lenovo"; }
-char *J606fUfsBlock::getProductString() { return (char *)"TB-J606F UFS"; }
-char *J606fUfsBlock::getRevisionString() { return (char *)"1.0"; }
-char *J606fUfsBlock::getAdditionalDeviceInfoString()
+int j606f_ufs_block_read(uint64_t first_lba, uint32_t blocks, void *dest)
 {
-	return (char *)"SM6115 UFS userdata";
+	if (!j606f_ready || !dest || blocks == 0 ||
+	    first_lba < j606f_ud_first || first_lba > j606f_ud_last ||
+	    (uint64_t)blocks > j606f_ud_last - first_lba + 1ULL) {
+		return 0;
+	}
+	IOLockLock(j606f_gate);
+	int ok = j606f_io_blocks(first_lba, blocks, (uint8_t *)dest, false) ? 1 : 0;
+	if (!ok) {
+		j606f_read_errors++;
+	}
+	IOLockUnlock(j606f_gate);
+	return ok;
 }
-
-IOReturn J606fUfsBlock::reportBlockSize(UInt64 *blockSize)
+int j606f_ufs_block_write(uint64_t first_lba, uint32_t blocks, const void *src)
 {
-	if (!blockSize) return kIOReturnBadArgument;
-	*blockSize = j606f_block_size;
-	return kIOReturnSuccess;
+	if (!j606f_ready || !j606f_writable || !src || blocks == 0 ||
+	    first_lba < j606f_ud_first || first_lba > j606f_ud_last ||
+	    (uint64_t)blocks > j606f_ud_last - first_lba + 1ULL) {
+		return 0;
+	}
+	IOLockLock(j606f_gate);
+	int ok = j606f_io_blocks(first_lba, blocks, (uint8_t *)src, true) ? 1 : 0;
+	if (!ok) {
+		j606f_write_errors++;
+	}
+	IOLockUnlock(j606f_gate);
+	return ok;
 }
-
-IOReturn J606fUfsBlock::reportEjectability(bool *isEjectable)
-{
-	if (!isEjectable) return kIOReturnBadArgument;
-	*isEjectable = false;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::reportMaxValidBlock(UInt64 *maxBlock)
-{
-	if (!maxBlock) return kIOReturnBadArgument;
-	*maxBlock = j606f_ud_last - j606f_ud_first;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::reportMediaState(bool *mediaPresent, bool *changedState)
-{
-	if (!mediaPresent) return kIOReturnBadArgument;
-	*mediaPresent = j606f_ready;
-	if (changedState) *changedState = false;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::reportRemovability(bool *isRemovable)
-{
-	if (!isRemovable) return kIOReturnBadArgument;
-	*isRemovable = false;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::reportWriteProtection(bool *isWriteProtected)
-{
-	if (!isWriteProtected) return kIOReturnBadArgument;
-	*isWriteProtected = !j606f_writable;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::doSynchronizeCache()
-{
-	return j606f_ready ? kIOReturnSuccess : kIOReturnNotReady;
-}
-
-IOReturn J606fUfsBlock::getWriteCacheState(bool *enabled)
-{
-	if (!enabled) return kIOReturnBadArgument;
-	*enabled = false;
-	return kIOReturnSuccess;
-}
-
-IOReturn J606fUfsBlock::setWriteCacheState(bool enabled)
-{
-	(void)enabled;
-	return kIOReturnUnsupported;
-}
-
-IOReturn J606fUfsBlock::doUnmap(IOBlockStorageDeviceExtent *extents,
-    UInt32 extentsCount, IOStorageUnmapOptions options)
-{
-	(void)extents; (void)extentsCount; (void)options;
-	return kIOReturnUnsupported;
-}
-
-IOReturn J606fUfsBlock::doSynchronize(UInt64 block, UInt64 nblks,
-    IOStorageSynchronizeOptions options)
-{
-	(void)block; (void)nblks; (void)options;
-	return doSynchronizeCache();
-}
-
-IOReturn J606fUfsBlock::doGetProvisionStatus(UInt64 block, UInt64 nblks,
-    UInt32 *extentsCount, IOBlockStorageProvisionDeviceExtent *extents,
-    IOStorageGetProvisionStatusOptions options)
-{
-	(void)block; (void)nblks; (void)extentsCount; (void)extents; (void)options;
-	return kIOReturnUnsupported;
 }

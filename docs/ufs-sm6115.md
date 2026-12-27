@@ -156,20 +156,25 @@ artifact, sha256 `644efe94鈥, used for `boot_vmm.img`) reaches the kernel.
 Until the macOS FD build is fixed, repack the package payload with the
 Linux-built FD (`shim + FD` gzip + DTB, `mkbootimg` v1) before flashing/booting.
 
-## Production read-only UFS block provider (2026-12-27)
+## Production read-only UFS IOKit provider (2026-12-27)
 
 `package/J606fUfsBlock.cpp` (recipe `scripts/build-j606f-ufs-block.py`,
 force-loaded via `CONFIG_XNU_EXTRA_LD_ARCHIVES`) is a board-owned
-`IOBlockStorageDevice` that adopts the firmware-left UFS host using the exact
+`IOService` that adopts the firmware-left UFS host using the exact
 phase-2 sequence verified above:
 
 - 16 KiB physically contiguous DMA buffer below 4 GiB (`IOBufferMemoryDescriptor`),
   UTRL takeover, NOP OUT, Query bCurrentPowerMode, START STOP UNIT (LU 0xD0),
   TUR and READ CAPACITY(10), then GPT header (LBA 1) + entries parsing to find
   `userdata` (4 KiB LBA `0x31cb28..0x1cb97fa`).
-- Publishes the `userdata` window as a 4096-byte-block `IOBlockStorageDevice`
-  for the original `IOStorageFamily` / APFS; single-slot polled reads of up to
-  2 blocks (8 KiB) per READ(10), with `doAsyncReadWrite` chunking.
+- Publishes the `userdata` geometry in the IOKit registry and exports
+  `j606f_ufs_block_read/write/geometry` for kernel-stage verification; single-slot
+  polled reads of up to 2 blocks (8 KiB) per READ(10), chunked by callers.
+  The original IOStorageFamily `IOBlockStorageDevice` ABI is absent from the
+  public-source kernel, so attaching an `IOBlockStorageDevice` subclass to
+  `IOBlockStorageDriver` requires a kernelcache `interface-audit.json` and
+  generated `original-bindings.S` (as in gta4l / ShengUfs) before APFS can
+  consume this provider.
 - Read-only by default (`reportWriteProtection` = true, writes return
   `kIOReturnNotWritable`); `j606f-ufs-write=1` is required to enable WRITE(10).
 - `j606f-ufs-block-probe=1` panics with a compact IOKit attach + first userdata
