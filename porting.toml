@@ -4,7 +4,7 @@ schema_version = 1
 name = "j606f"
 soc = "SM6115"
 os_profile = "ipados-17.7.11-21H461"
-summary = "Lenovo Tab P11 (TB-J606F), Qualcomm SM6115P (Snapdragon 662) with 6 GiB RAM, UFS storage and a 1200x2000 BOE/Himax HX83102P panel. Port in progress: a minimal SM6115 4 KiB baseline (iPadOS 17.7.11) is configured using the Mu-Silicium j606f UEFI firmware; board storage, display, input, power, audio and Wi-Fi adaptation are pending."
+summary = "Lenovo Tab P11 (TB-J606F), Qualcomm SM6115P (Snapdragon 662) with 6 GiB RAM, UFS storage and a 1200x2000 BOE/Himax HX83102P panel. Port in progress: RAM-only fastboot boot reaches XNU arm_init, IOKit and AMFI and stops at the expected pre-storage root mount panic (IOKitBSDInit.cpp:984) on iPadOS 17.7.11 4 KiB; UFS root storage, display server, touch, power, audio and Wi-Fi remain to be implemented."
 
 [[area]]
 id = "configuration"
@@ -14,10 +14,10 @@ paths = ["board.toml", "feeds.toml", "configs/**", "dts/**", ".gitmodules", ".gi
 inputs = ["Identify the SoC (SM6115P, SD662), the target OS profile (ipados-17.7.11-21H461, 4 KiB pages), the security state (SoftwareAES, AppleKeyStoreState) and the board component set shared with the SM6115 reference port."]
 configuration = ["Record board.toml ([board], [arch] page_size = 4096, [components], [kernel], [firmware], [bootimg], [payload], [package], [adt]), feeds.toml (sm6115 SoC pinned to 4137c1c1fbe2b3693e5a61985fd01bbacc8fdabc), configs/j606f_defconfig and dts/j606f.dts."]
 procedure = ["Run python -X utf8 ../UniXNU/unixnu status --json -D . --local-module soc:sm6115=../UniXNU-sm6115-common, then scripts/package.sh --dry-run --os 17."]
-findings = ["Initial skeleton created from the modern schema_version = 2 device template with SM6115 reference values: base 0x40000000 boot image header v1, 1200x2000 GOP framebuffer, 6 GiB single ADT DRAM range, iPad7,1 17.7.11 identity and generic SM6115 kernel archive plan. No board-specific patches or archives exist yet."]
+findings = ["Baseline 4 KiB configuration (base 0x40000000 boot header v1, 6 GiB ADT DRAM range, iPad7,1 17.7.11 chip_id=8011) is validated on hardware; measured BOOT size 100663296 and userdata LBA range are recorded in board.toml.", "kernel_args uses cpus=4 (not 8) because XNU is built with MACHINE_CONFIGS=BCM2837 (MAX_CPUS=4): cpus=8 triggered machine_routines.c:1061 Assert(cpu->cpu_id < MAX_CPUS) inside ml_parse_cpu_topology (silent pre-console panic).", "[adt.defaults.u32] vmm-present = 1 and sleep-disabled = 1 are set: vmm-present lets AMFI pass without ApplePMGR (same early bring-up method as dizi); panic_screen = true draws panics on the framebuffer. payload-linux.yml provides fast Linux-only payload rebuilds."]
 completion = ["All source pins resolve; every selected component and dependency has a record; status shows the intended profile, components, archive plan and patch order; package.sh --dry-run resolves the 17.7.11 4 KiB defconfig."]
-limits = ["The board is not bootable yet: the UEFI firmware lacks the UniXNU and DarwinBoot modules, and no board storage, display, touch, power, audio or Wi-Fi driver has been written."]
-next_action = ["Integrate UniXNU, DarwinBoot and UniXNURamDiskDxe into the j606f Mu-Silicium firmware (stage 2), then have the first cloud build produce SILICIUM_UEFI.fd and boot.img."]
+limits = ["Configuration boots on hardware up to the root mount check, but UFS root storage, display server, touch, power, audio and Wi-Fi drivers are still unimplemented."]
+next_action = ["Implement UFS root storage (ShengUfs or equivalent adapted for ufshc@4804000) and stage an iPadOS root image on a dedicated GPT partition."]
 evidence = []
 
 [[area]]
@@ -28,10 +28,10 @@ paths = ["proprietary-files.txt", "scripts/extract-files.py", "scripts/stage-*",
 inputs = ["Mu-Silicium j606fPkg (copied from limePkg) provides UEFI display, touch, power button, charging, UFS and CPU frequency; the firmware checkout must add UniXNUPkg (UniXNU.efi, UniXNUDxe, UniXNURamDiskDxe), DarwinBootPkg and UniXNULib with FVMAIN kept at 0x521000. Stock xbl_a and boot_a binaries must be extracted read-only from the tablet into the firmware checkout (docs/EXTRACT_BINARIES.md)."]
 configuration = ["board.toml [firmware] uses config j606f, dsc Platforms/Lenovo/j606fPkg/j606f.dsc, fd Build/j606fPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd, packages with Platforms/Lenovo, and defines ENABLE_SECUREBOOT=1, DEVICE_MODEL=j606f, MEMORY_PROTECTION=TRUE, SHIP_MODE=FALSE, BUILDID_STRING=j606f-research. UEFI FD is 0x5FC00000 + 0x300000."]
 procedure = ["Clone the full Mu-Silicium checkout, copy uefi/Platforms/Lenovo/j606fPkg and uefi/Resources/Configs/j606f.toml, integrate the UniXNU modules following docs/porting/uefi-firmware.md and the gta4lPkg APRIORI.inc/DXE.inc/dsc layout, extract Binaries/j606f from stock boot_a/xbl_a, build on macOS in CI and test with fastboot boot before any flash."]
-findings = ["j606fPkg is a copy of limePkg (Redmi 9T, SM6115); J606fBoot reads boot_a/boot_b and displays the Linux/Windows menu. The local j606f-uefi-windows checkout only contains patches, Platforms, Resources and Silicium-ACPI and has no build outputs."]
+findings = ["fenghualu/uefi-j606f holds the Mu-Silicium j606fPkg tree with UniXNUPkg/DarwinBoot integration, Binaries/j606f extracted read-only from stock xbl_a/boot_a, patched BootShim (FD_SIZE + shim length) and SEC ModuleEntryPoint.S saving x0 (DTB) to x19 so UniXNURamDiskDxe finds the payload initrd.", "SILICIUM_UEFI.fd builds both on macOS (package.yml) and on Linux (firmware-linux.yml, ~3 minutes) and boots to the UniXNU menu and DarwinBoot handoff on the tablet."]
 completion = ["Firmware volume builds at exactly 0x300000 bytes with FVMAIN 0x521000, enters the UniXNU menu through DarwinBoot, publishes the 1200x2000 framebuffer and preserves the documented memory reservations."]
-limits = ["No UniXNU module has been added to j606fPkg yet and no firmware volume has been built; fenghualu/uefi-j606f still needs to be populated."]
-next_action = ["Prepare the j606f UEFI fork with the UniXNU modules and build SILICIUM_UEFI.fd in GitHub Actions."]
+limits = ["UEFI boot to DarwinBoot is verified; UEFI USB stack is not used for post-kernel communication and no serial console is exposed."]
+next_action = ["Keep firmware in sync with any changes to kernel/root handoff and reuse firmware-linux.yml for fast UEFI-only iterations."]
 evidence = []
 
 [[area]]
@@ -42,10 +42,10 @@ paths = ["package/CpuFreq*", "scripts/*armcpu*"]
 inputs = ["SM6115P has 8 ARMv8.0 cores (4x Cortex-A53 at cpu@0..3 and 4x Cortex-A73 at cpu@100..103), GICv3 at 0xf200000 with redistributor at 0xf300000, architectural timer 19.2 MHz and PSCI smc, as defined in UniXNU-sm6115-common/dts/sm6115.dtsi."]
 configuration = ["dts/j606f.dts includes soc:dts (sm6115.dtsi) and inherits the cpu, psci, timer and GICv3 nodes. configs/j606f_defconfig sets CONFIG_XNU_ARMCPU=y, CONFIG_XNU_ARM_DT_PLATFORM=y, CONFIG_XNU_NATIVE_ARCH_TIMER=y, CONFIG_XNU_NATIVE_PAN=n and CONFIG_XNU_BUILD_ARCHIVES=y."]
 procedure = ["Follow the CPU and interrupts stage in the porting guide; collect device serial logs on the first bring-up to confirm the boot CPU and SMP behaviour."]
-findings = ["Cortex-A53/A73 implement ARMv8.0 without PAN, so the shared ARM64 PAN switch is disabled. gta4l uses armcpu-timer-intid=19, sheng-smp=1, cpus=8, armcpu-self-ipi=1 and armcpu-spi-ipi=1 with base 536; these are not enabled on j606f yet."]
+findings = ["Cortex-A53/A73 implement ARMv8.0 without PAN, so PAN is disabled. Verified on hardware with cpus=4 and armcpu-timer-intid=19: XNU passes arm_init, timer/IPI initialization and reaches root mount.", "cpus=8 failed inside ml_parse_cpu_topology because the BCM2837 kernel config compiles MAX_CPUS=4; enabling 8 cores requires porting an SMP/MAX_CPUS=8 board patch (as gta4l-s5z32-smp-secondary.patch does)."]
 completion = ["Every enabled CPU reaches its entry checkpoint and timer/IPI handling works on each enabled CPU."]
-limits = ["No CPU hardware run has been made on j606f; SMP boot arguments and cluster frequency control are not configured."]
-next_action = ["After the first UniXNU boot to console, measure the timer IRQ and enable SMP and cpufreq step by step."]
+limits = ["Only cpus=4 is verified; 8-core SMP (sheng-smp) and CPU frequency scaling are not enabled yet."]
+next_action = ["After root storage works, port a MAX_CPUS=8 patch and test sheng-smp=1 with cpus=8 step by step."]
 evidence = []
 
 [[area]]
@@ -168,10 +168,10 @@ paths = ["scripts/package.sh", "package/**", "patches/**", "scripts/*payload*", 
 inputs = ["Kernel prelink closure (XnuPrelink) for xnu-10063.141.1 (iPadOS 17.7.11 21H461), a single xnu payload of 80 MiB FAT volume (J606FESP), Android boot image header v1 with gzip kernel plus appended DTB, and a boot device tree staged by the firmware preflight script. Boot partition size is not yet known, so [package] boot_partition_bytes is unset."]
 configuration = ["[bootimg.image] sets base 0x40000000, kernel_offset 0x8000, ramdisk_offset 0x01000000, tags_offset 0x100, pagesize 4096; [bootimg] dtb = build/j606f/boot.dtb; [payload] volume J606FESP, size_mib 80, loader firmware, dram_size 0x180000000, kernel_args [-v, serial=3, debug=0x14e, keepsym=1]; [package] unixnu = ../UniXNU and defconfig mapping for ipados-17.7.11-21H461."]
 procedure = ["Run scripts/package.sh --dry-run --os 17 locally, then scripts/package.sh --os 17 --page-size 4k --unixnu ../UniXNU --uefi ../uefi-j606f in GitHub Actions and download the images-17-4k artifact."]
-findings = ["The example package.sh is copied unmodified from UniXNU/examples/device. The stock J606F boot image uses header v2 with base 0; the baseline uses the SM6115 BootShim layout (header v1, base 0x40000000) already proven on gta4l and must be validated on the J606F ABL."]
+findings = ["package.sh and payload-linux.yml build against the fenghualu/UniXNU fork (SM6115-qualified prelinked kernel); package.yml supports a runner input, and macos-15 was ruled out because its Xcode 26.3 clang rejects -Wno-unnecessary-virtual-specifier under -Werror (macos-26 / Xcode 26.6 is required).", "Full macOS package run 51972726308 (macos-26) succeeded and produced boot.img (header v1, base 0x40000000, within 100663296-byte BOOT partition) and payload.img, validated on hardware via fastboot boot to root-mount panic."]
 completion = ["Kernel and prelink succeed, payload contains all declared inputs, and the boot image matches the bootloader format and size limit."]
-limits = ["No cloud build has run yet; fenghualu/uefi-j606f must be populated before running the package workflow. Boot partition size and userdata geometry are not set."]
-next_action = ["Populate fenghualu/uefi-j606f, then trigger the package workflow and inspect the generated boot.img."]
+limits = ["Boot partition size (100663296) and userdata geometry are set and verified via RAM-only boot; nothing has been flashed to partitions."]
+next_action = ["Produce an official macOS boot.img with cpus=4 and vmm-present and verify it reaches root mount."]
 evidence = []
 
 [[area]]
@@ -182,8 +182,8 @@ paths = ["scripts/check-*", "scripts/prepare-*", "scripts/probe-*", "scripts/aud
 inputs = ["Bring-up diagnostics for J606F: serial console output from UniXNU and DarwinBoot, framebuffer/panic screen on the 1200x2000 panel, ramoops region 0xffc00000+0x100000 in the mainline DTS and pstore 0xfff00000+0x100000 in stock, and `fastboot boot` (RAM only) which the J606F ABL accepts once per bootloader session before requiring `fastboot reboot bootloader`."]
 configuration = ["scripts/check-j606f.py and scripts/prepare-j606f-boot-dtb.py run as firmware preflight checks; `-v`, `serial=3`, `debug=0x14e` and `keepsym=1` are carried in payload.kernel_args. unixnu.lock pins the external references."]
 procedure = ["Collect `fastboot devices`, `fastboot boot boot.img` serial logs and panic screen photos for each milestone; record command, revision and result in this area."]
-findings = ["Bootloader unlock was verified with ro.boot.slot_suffix=_b, ro.boot.flash.locked=0 and ro.boot.verifiedbootstate=orange. Non-root adb cannot read block device sizes or /proc/partitions."]
+findings = ["Bootloader unlock verified; a read-only RAM extractor (CDC-ACM + RNDIS gadget) read xbl_a, boot_a and GPT sizes without writing partitions, enabling Binaries/j606f and stock DTB extraction.", "panic_screen = true and entry-probe stage bars are verified on device; PSCI reset probes (payload-linux reset_after/reset_before inputs) narrowed the ml_parse_cpu_topology hang to the MAX_CPUS=4 assertion. UEFI crash-summary MuPatch also verified on hardware."]
 completion = ["Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result."]
-limits = ["No hardware evidence exists for this port yet."]
-next_action = ["Run the first cloud build and record the first RAM-only fastboot boot result."]
+limits = ["Diagnostics rely on panic-screen photos and PSCI reset timing because kernel serial UART and persistent rootfs logs are not available yet."]
+next_action = ["When a UFS root mounts, enable persistent capture (boot-progress page / ramoops) for kernel logs."]
 evidence = []

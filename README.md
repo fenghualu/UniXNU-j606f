@@ -7,9 +7,15 @@ with UniXNU and DarwinBoot.
 
 ## Current state
 
-This is an early bring-up skeleton. The baseline targets iPadOS 17.7.11 (21H461)
-with 4 KiB CPU pages, using the SM6115 component set and generic kernel archive
-plan carried over from the SM6115 reference port (`UniXNU-gta4l`):
+Verified on hardware via RAM-only `fastboot boot` (no partitions written): the
+board boots through Mu-Silicium UEFI -> UniXNU menu -> DarwinBoot -> XNU and
+reaches **XNU root filesystem mount**, panicking with
+`Failed to mount root device` (`IOKitBSDInit.cpp:984`) because no UFS root
+filesystem driver/image is attached yet. `arm_init`, IOKit and AMFI all pass.
+This matches the documented first-stage bring-up milestone of other Qualcomm
+ports in UniXNU (such as SM7435 `dizi`).
+
+The baseline targets iPadOS 17.7.11 (21H461) with 4 KiB CPU pages:
 
 - `[components]`: `ArmDTPlatform`, `ArmCpu`, `SoftwareAES`, `RamBlock`,
   `XnuPrelink`, `DarwinBoot`, `GopFramebuffer`, `AppleKeyStoreState`,
@@ -17,15 +23,27 @@ plan carried over from the SM6115 reference port (`UniXNU-gta4l`):
 - `[arch] page_size = 4096`, `configs/j606f_defconfig` with PAN disabled.
 - `[bootimg.image]`: Android boot image header v1, base `0x40000000`, kernel
   offset `0x8000`, ramdisk offset `0x01000000`, tags offset `0x100`, pagesize
-  4096, gzip kernel with appended DTB.
+  4096, gzip kernel with appended DTB (BOOT partition 100663296 bytes).
 - `[payload]`: 80 MiB `J606FESP` FAT volume, single ADT DRAM range
   `0x40000000+0x180000000` (6 GiB including the `0x7c900000..0x80000000` hole),
-  conservative `kernel_args`.
+  `panic_screen = true` (draws panic text on the 1200x2000 framebuffer).
+- `kernel_args`: `-v serial=3 debug=0x14e keepsym=1 armcpu-timer-intid=19 cpus=4
+  armcpu-spi-ipi=1 armcpu-spi-ipi-base=536`.
+  **`cpus` must stay at 4 for now**: XNU is built with `MACHINE_CONFIGS=BCM2837`
+  (`MAX_CPUS=4`); `cpus=8` triggers a silent pre-console `Assert` in
+  `ml_parse_cpu_topology` (`cpu->cpu_id < MAX_CPUS`) unless an SMP patch raising
+  `MAX_CPUS` is applied.
 - ADT identity: iPad7,1 17.7.11 (`chip_id = "8011"`), buttons
-  hold/voldown/volup and `sleep-disabled = 1`.
+  hold/voldown/volup, `sleep-disabled = 1` and **`vmm-present = 1`** in
+  `[adt.defaults.u32]` so AMFI does not panic with `AMFI: No PMGR?` before the
+  `sheng` PMGR bridge (`sheng-pmgr`) is ported.
+- UniXNU core comes from the `fenghualu/UniXNU` fork (SM6115-qualified patches
+  and the entry-probe physical-address-flag fix); UEFI firmware comes from
+  `fenghualu/uefi-j606f`.
 
-Hardware still to adapt: UFS storage, display/backlight, touch, power/battery,
-audio, Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
+Hardware still to adapt: UFS storage (and an iPadOS root image on a dedicated
+partition to pass root mount), display server, touch, power/battery, audio,
+Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
 
 ## Hardware summary
 
@@ -48,9 +66,14 @@ audio, Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
 - `dts/j606f.dts` — board hardware DTS (includes `sm6115.dtsi`).
 - `patches/xnu/series` — board patches (empty so far).
 - `porting.toml` — structured porting record (all areas `planned`).
-- `scripts/package.sh` — packaging script, unmodified copy from
-  `UniXNU/examples/device/scripts/package.sh`.
-- `.github/workflows/package.yml` — cloud build for `macos-26`.
+- `scripts/package.sh` — packaging entry point compatible with the UniXNU core CLI.
+- `.github/workflows/package.yml` — full cloud build (requires `macos-26` / Xcode
+  26.6; `macos-15` fails on `-Wno-unnecessary-virtual-specifier` under `-Werror`).
+- `.github/workflows/firmware-linux.yml` — fast UEFI-only build on Ubuntu (~3 min);
+  output `SILICIUM_UEFI.fd` for repacking `boot.img` without a macOS runner.
+- `.github/workflows/payload-linux.yml` — fast payload-only rebuild on Ubuntu
+  (~3 min) reusing a prelinked `kernel.macho` (supports optional reset-probe
+  overrides for bring-up bisection).
 - `.github/workflows/porting-record.yml` — porting record validation.
 
 ## Cloud build

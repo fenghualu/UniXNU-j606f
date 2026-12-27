@@ -1,6 +1,6 @@
 name: payload-linux
 
-run-name: payload-linux ${{ inputs.reset_after }} ${{ inputs.reset_before }} cold=${{ inputs.cold_a }}${{ inputs.cold_delays }}
+run-name: payload-linux ${{ inputs.reset_after }} ${{ inputs.reset_before }}
 
 # Payload-only build on a Linux runner: reuse the prelinked kernel from the last
 # successful macOS package run (51972726308) and rebuild the FAT payload volume
@@ -15,14 +15,6 @@ on:
         default: ""
       reset_before:
         description: "optional override for the reset-before flag (true/false, empty: board.toml)"
-        type: string
-        default: ""
-      cold_a:
-        description: "cold-path bisect: comma-separated cold.N indices assigned to immediate reset (others delayed 20s)"
-        type: string
-        default: ""
-      cold_delays:
-        description: "JSON map of cold.N index -> delay seconds before PSCI reset (used by cold-bisect-patch.py)"
         type: string
         default: ""
 
@@ -76,40 +68,22 @@ jobs:
           PROBE_AFTER: ${{ inputs.reset_after }}
           PROBE_BEFORE: ${{ inputs.reset_before }}
         run: |
+          if ! grep -q '^entry_probe_reset_after = ' board.toml; then
+            sed -i '/^entry_probe_panic_cave = /a entry_probe_reset_after = "_unused"' board.toml
+          fi
           sed -i "s/^entry_probe_reset_after = .*/entry_probe_reset_after = \"$PROBE_AFTER\"/" board.toml
           sed -i '/^entry_probe_reset_before = /d' board.toml
+          sed -i '/^entry_probe_reset_delay = /d' board.toml
+          sed -i '/^entry_probe_reset_after = /a entry_probe_reset_delay = 6' board.toml
           if [ "$PROBE_BEFORE" = "true" ]; then
-            sed -i '/^entry_probe_reset_after = /a entry_probe_reset_before = true' board.toml
+            sed -i '/^entry_probe_reset_delay = /a entry_probe_reset_before = true' board.toml
           fi
           grep -n 'entry_probe_reset' board.toml
-
-      - name: configure cold-path bisect probe
-        if: ${{ inputs.cold_a != '' || inputs.cold_delays != '' }}
-        working-directory: device
-        run: |
-          python3 - <<'EOF'
-          from pathlib import Path
-          p = Path("board.toml")
-          lines = p.read_text(encoding="utf-8").splitlines()
-          out = []
-          for l in lines:
-              if l.startswith("entry_probe_script") or l.startswith("entry_probe_reset_"):
-                  continue
-              out.append(l)
-          for i, l in enumerate(out):
-              if l.strip() == "[payload.adt]":
-                  out.insert(i, 'entry_probe_script = "' + str(Path("scripts/cold-bisect-patch.py").resolve()) + '"')
-                  break
-          p.write_text("\n".join(out) + "\n", encoding="utf-8")
-          EOF
-          grep -n "entry_probe_script" board.toml
 
       - name: build payload
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: "00000001"
-          COLD_GROUP_A: ${{ inputs.cold_a }}
-          COLD_DELAYS_JSON: ${{ inputs.cold_delays }}
         run: |
           python3 ../UniXNU/unixnu build payload -D . --uefi ../uefi-j606f \
             --kernel ../prev/kernel/kernel.macho --unique-chip-id 00000001
