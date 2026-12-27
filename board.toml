@@ -186,3 +186,6 @@ home-button-type = 2
 # kernel cannot resume from (to be verified on hardware).
 [adt.defaults.u32]
 sleep-disabled = 1
+# Diagnostic bring-up flag: declare a virtual platform so AMFI skips the ApplePMGR
+# requirement while the sheng PMGR bridge is not yet ported (kern.hv_vmm_present=1).
+vmm-present = 1
