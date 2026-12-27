@@ -90,7 +90,7 @@ command += [
     '-I', str(TREE / 'build/storage-abi/include'),
     '-I', str(TREE / '.cache/xnu-work/osfmk'),
 ]
-command = tool_command('clang++', *command[1:])
+(OUT / 'compile-command.json').write_text(json.dumps(command, indent=2) + '\n')
 result = subprocess.run(command, cwd=record['directory'],
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 (OUT / 'compile.log').write_text(result.stdout)
