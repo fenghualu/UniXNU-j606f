@@ -140,9 +140,6 @@ panic_screen = true
 # Next diagnostic step: place a reset probe BEFORE the _PE_init_platform call
 # in _arm_init; an immediate PSCI reset means the kernel reached that site.
 entry_probe_panic_cave = "0xfffffff007a15cd0"
-entry_probe_reset_delay = 6
-entry_probe_reset_after = "_machine_startup"
-entry_probe_reset_before = true
 
 [payload.adt]
 # iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the
