@@ -76,24 +76,57 @@ def main():
     spec.loader.exec_module(m)
 
     data = bytearray(kernel.read_bytes())
-    m.load_segments(data)
 
-    group_a_raw = os.environ.get("COLD_GROUP_A", "").strip()
+    # Parse Mach-O segments and symbol table directly (prefer non-empty names).
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    off = 32
+    segs = []
+    symtab = None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, off)
+        if cmd == 0x19:
+            _nm, vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<16sQQQQ", data, off + 8)
+            if filesize:
+                segs.append((vmaddr, vmsize, fileoff, filesize))
+        elif cmd == 0x2:
+            symtab = struct.unpack_from("<IIII", data, off + 8)
+        off += size
 
-    low, high = m.function_range(m.kernel_symbols(kernel), "_ml_parse_cpu_topology")
-    symbols = m.kernel_symbols(kernel)
+    def file_offset(va):
+        for vmaddr, vmsize, fileoff, filesize in segs:
+            if vmaddr <= va < vmaddr + min(vmsize, filesize):
+                return fileoff + va - vmaddr
+        raise SystemExit(f"{va:#x} is not in a file-backed segment")
+
+    so, ns, stro, _ = symtab
+    addr_name = {}
+    name_addr = {}
+    for i in range(ns):
+        nso, _t, _sec, _d, nv = struct.unpack_from("<IBBHQ", data, so + i * 16)
+        if nso == 0 or nv == 0:
+            continue
+        nm = bytes(data[stro + nso:data.find(b"\x00", stro + nso)]).decode("latin1")
+        if not nm:
+            continue
+        if nv not in addr_name or not addr_name[nv]:
+            addr_name[nv] = nm
+        name_addr.setdefault(nm, nv)
+
+    low = name_addr["_ml_parse_cpu_topology"]
+    high = min(v for v in addr_name if v > low and v - low < 0x10000)
+    prefix = "_ml_parse_cpu_topology.cold."
     cold_sites = {}
     for va in range(low, high, 4):
-        word = struct.unpack_from("<I", data, m.file_offset(va))[0]
+        word = struct.unpack_from("<I", data, file_offset(va))[0]
         if word >> 26 == 0b100101:
             delta = word & 0x3FFFFFF
             if delta & (1 << 25):
                 delta -= 1 << 26
-            t = va + delta * 4
-            name = symbols.get(t, "")
-            prefix = "_ml_parse_cpu_topology.cold."
-            if name.startswith(prefix) and name[len(prefix):].isdigit():
-                cold_sites[int(name[len(prefix):])] = va
+            nm = addr_name.get(va + delta * 4, "")
+            if nm.startswith(prefix) and nm[len(prefix):].isdigit():
+                cold_sites[int(nm[len(prefix):])] = va
+
+    group_a_raw = os.environ.get("COLD_GROUP_A", "").strip()
 
     if len(cold_sites) < 10:
         raise SystemExit(f"expected ~23 cold sites, found {sorted(cold_sites)}")
@@ -105,13 +138,8 @@ def main():
         for n in cold_sites:
             delays[n] = float(spec_map.get(str(n), spec_map.get(n, 0.0)))
     else:
-        if group_a_raw.upper() == "ALL":
-            group_a = set(cold_sites)
-        elif group_a_raw.upper() == "NONE":
-            group_a = set()
-        else:
-            group_a = set(cold_sites) if group_a_raw.upper() == "ALL" else (
-                set() if group_a_raw.upper() in ("", "NONE") else {int(x) for x in group_a_raw.split(",") if x.strip()})
+        group_a = set(cold_sites) if group_a_raw.upper() == "ALL" else (
+            set() if group_a_raw.upper() in ("", "NONE") else {int(x) for x in group_a_raw.split(",") if x.strip()})
         for n in cold_sites:
             delays[n] = 0.0 if n in group_a else float(DELAY_B_SECONDS)
 
@@ -121,15 +149,17 @@ def main():
         for k, d in enumerate(distinct):
             va = STUB_A_VA + k * 0x100
             src = IMMEDIATE_RESET if d <= 0 else DELAY_RESET.format(ticks=int(m.TIMEBASE * d))
-            code = m.assemble(src, va, {}, Path(tmp) / ("s%d" % k))
-            off = m.file_offset(va)
+            workdir = Path(tmp) / ("s%d" % k)
+            workdir.mkdir(parents=True, exist_ok=True)
+            code = m.assemble(src, va, {}, workdir)
+            off = file_offset(va)
             if len(code) > 0x100 or any(data[off:off + len(code)]):
                 raise SystemExit(f"cave at {va:#x} is not usable (size {len(code)})")
             data[off:off + len(code)] = code
             stub_va_for[d] = va
 
     for n, site_va in sorted(cold_sites.items()):
-        struct.pack_into("<I", data, m.file_offset(site_va), m.branch(site_va, stub_va_for[delays[n]]))
+        struct.pack_into("<I", data, file_offset(site_va), m.branch(site_va, stub_va_for[delays[n]]))
 
     kernel.write_bytes(data)
     summary = ", ".join(f"{n}:{delays[n]:g}s@{cold_sites[n]:#x}" for n in sorted(cold_sites))
