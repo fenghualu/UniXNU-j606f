@@ -1,6 +1,6 @@
 name: payload-linux
 
-run-name: payload-linux ${{ inputs.reset_after }} ${{ inputs.reset_before }}
+run-name: payload-linux ${{ inputs.reset_after }} ${{ inputs.reset_before }} cold=${{ inputs.cold_a }}
 
 # Payload-only build on a Linux runner: reuse the prelinked kernel from the last
 # successful macOS package run (51972726308) and rebuild the FAT payload volume
@@ -15,6 +15,10 @@ on:
         default: ""
       reset_before:
         description: "optional override for the reset-before flag (true/false, empty: board.toml)"
+        type: string
+        default: ""
+      cold_a:
+        description: "cold-path bisect: comma-separated cold.N indices assigned to immediate reset (others delayed 20s)"
         type: string
         default: ""
 
@@ -75,10 +79,32 @@ jobs:
           fi
           grep -n 'entry_probe_reset' board.toml
 
+      - name: configure cold-path bisect probe
+        if: ${{ inputs.cold_a != '' }}
+        working-directory: device
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("board.toml")
+          lines = p.read_text(encoding="utf-8").splitlines()
+          out = []
+          for l in lines:
+              if l.startswith("entry_probe_script") or l.startswith("entry_probe_reset_"):
+                  continue
+              out.append(l)
+          for i, l in enumerate(out):
+              if l.strip() == "[payload.adt]":
+                  out.insert(i, 'entry_probe_script = "' + str(Path("scripts/cold-bisect-patch.py").resolve()) + '"')
+                  break
+          p.write_text("\n".join(out) + "\n", encoding="utf-8")
+          EOF
+          grep -n "entry_probe_script" board.toml
+
       - name: build payload
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: "00000001"
+          COLD_GROUP_A: ${{ inputs.cold_a }}
         run: |
           python3 ../UniXNU/unixnu build payload -D . --uefi ../uefi-j606f \
             --kernel ../prev/kernel/kernel.macho --unique-chip-id 00000001
