@@ -165,6 +165,19 @@ jobs:
             --os "$OS_PROFILE" \
             --uefi ../uefi-j606f
 
+      - name: kernel debug artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: j606f-kernel-debug
+          retention-days: 1
+          if-no-files-found: ignore
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
+            ${{ steps.refs.outputs.work_dir }}/logs/kernel.log
+            ${{ steps.refs.outputs.work_dir }}/logs/payload-patch.log
+            ${{ steps.refs.outputs.work_dir }}/payload/stage/EFI/UniXNU/unixnu.toml
+
       - name: images
         uses: actions/upload-artifact@v4
         with:
