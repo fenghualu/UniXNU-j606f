@@ -13,6 +13,7 @@ Invoked by UniXNU's payload builder as the board's entry_probe_script; extra CLI
 arguments from payload.py are ignored on purpose.
 """
 import importlib.util
+import json
 import os
 import struct
 import sys
@@ -95,33 +96,44 @@ def main():
             if name.startswith(prefix) and name[len(prefix):].isdigit():
                 cold_sites[int(name[len(prefix):])] = va
 
-    if group_a_raw.upper() == "ALL":
-        group_a = set(cold_sites)
-    elif group_a_raw.upper() == "NONE":
-        group_a = set()
-
     if len(cold_sites) < 10:
         raise SystemExit(f"expected ~23 cold sites, found {sorted(cold_sites)}")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        code_a = m.assemble(IMMEDIATE_RESET, STUB_A_VA, {}, Path(tmp) / "a")
-        code_b = m.assemble(DELAY_RESET.format(ticks=m.TIMEBASE * DELAY_B_SECONDS),
-                            STUB_B_VA, {}, Path(tmp) / "b")
-        for va, code in ((STUB_A_VA, code_a), (STUB_B_VA, code_b)):
-            off = m.file_offset(va)
-            if any(data[off:off + len(code)]):
-                raise SystemExit(f"cave at {va:#x} is not zero-filled")
-            data[off:off + len(code)] = code
+    delays_json = os.environ.get("COLD_DELAYS_JSON", "").strip()
+    delays = {}
+    if delays_json:
+        spec_map = json.loads(delays_json)
+        for n in cold_sites:
+            delays[n] = float(spec_map.get(str(n), spec_map.get(n, 0.0)))
+    else:
+        if group_a_raw.upper() == "ALL":
+            group_a = set(cold_sites)
+        elif group_a_raw.upper() == "NONE":
+            group_a = set()
+        else:
+            group_a = {int(x) for x in group_a_raw.split(",") if x.strip()} if group_a_raw else set()
+        for n in cold_sites:
+            delays[n] = 0.0 if n in group_a else float(DELAY_B_SECONDS)
 
-    in_a, in_b = [], []
+    distinct = sorted(set(delays.values()))
+    stub_va_for = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for k, d in enumerate(distinct):
+            va = STUB_A_VA + k * 0x100
+            src = IMMEDIATE_RESET if d <= 0 else DELAY_RESET.format(ticks=int(m.TIMEBASE * d))
+            code = m.assemble(src, va, {}, Path(tmp) / ("s%d" % k))
+            off = m.file_offset(va)
+            if len(code) > 0x100 or any(data[off:off + len(code)]):
+                raise SystemExit(f"cave at {va:#x} is not usable (size {len(code)})")
+            data[off:off + len(code)] = code
+            stub_va_for[d] = va
+
     for n, site_va in sorted(cold_sites.items()):
-        target = STUB_A_VA if n in group_a else STUB_B_VA
-        struct.pack_into("<I", data, m.file_offset(site_va), m.branch(site_va, target))
-        (in_a if n in group_a else in_b).append(n)
+        struct.pack_into("<I", data, m.file_offset(site_va), m.branch(site_va, stub_va_for[delays[n]]))
 
     kernel.write_bytes(data)
-    print(f"patched {kernel.name}: {len(in_a)} cold sites -> immediate reset {in_a}; "
-          f"{len(in_b)} cold sites -> 20s delayed reset {in_b}", flush=True)
+    summary = ", ".join(f"{n}:{delays[n]:g}s@{cold_sites[n]:#x}" for n in sorted(cold_sites))
+    print(f"patched {kernel.name} ({len(cold_sites)} cold sites): {summary}", flush=True)
 
 
 if __name__ == "__main__":
