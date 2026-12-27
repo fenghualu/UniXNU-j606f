@@ -463,8 +463,10 @@ J606fUfsBlock::start(IOService *provider)
 	}
 
 	j606f_dma = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
-	    (IOOptionBits)(kIODirectionInOut | kIOMemoryPhysicallyContiguous |
-	    kIOMemoryMapperNone), J606F_BUF_BYTES, PAGE_SIZE);
+	    static_cast<IOOptionBits>(kIODirectionInOut) |
+	    static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous) |
+	    static_cast<IOOptionBits>(kIOMemoryMapperNone),
+	    J606F_BUF_BYTES, PAGE_SIZE);
 	if (!j606f_dma) {
 		panic("J606F-UFS block: DMA allocation failed");
 	}
