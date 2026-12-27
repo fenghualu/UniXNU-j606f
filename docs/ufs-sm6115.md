@@ -95,6 +95,24 @@ SM6115-aware (or a separate SM6115 provider added).
   (revision `31f953f472bc6c06a0483585583283a7fb3ff2ce`), `drivers/ShengUfs`
   (`NativeUfs.cpp`, `GccUfs.h`, `SmmuTakeover.h`, `RootLayout.h`).
 
+## Diagnostic probe (read-only)
+
+`package/J606fUfsProbe.c` (archive recipe `scripts/build-j606f-ufs-probe.py`,
+linked via `CONFIG_XNU_EXTRA_LD_ARCHIVES`, hooked at `bsd_init()` entry by
+`patches/xnu/j606f-ufs-probe.patch`) reads the UFS host/GCC/SMMU registers
+above and panics with a compact summary on the framebuffer panic screen when
+the kernel argument `j606f-ufs-probe=1` is present. It writes no register and
+no device. The kernel argument is temporary and must be removed once the
+snapshot has been captured.
+
+Firmware build note (2026-12-27): the full macOS package compiles the
+`fenghualu/uefi-j606f` FD with Homebrew clang; that FD crashes in
+`ShmBridgeDxe.dll+0x5394` (FAULT, ESR 0x96000046, FAR 0x10AC000) during DXE on
+this tablet, whereas the Ubuntu-built FD of the same commit (`firmware-linux`
+artifact, sha256 `644efe94…`, used for `boot_vmm.img`) reaches the kernel.
+Until the macOS FD build is fixed, repack the package payload with the
+Linux-built FD (`shim + FD` gzip + DTB, `mkbootimg` v1) before flashing/booting.
+
 ## Next steps
 
 1. Read back the UFS HC capabilities/HCS/HCE, link state (DME_GET `PA_TxGear`,
