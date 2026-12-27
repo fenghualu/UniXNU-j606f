@@ -132,8 +132,9 @@ kernel_args = [
   "cpus=4",
   "armcpu-spi-ipi=1",
   "armcpu-spi-ipi-base=536",
-  # Diagnostic run only: read-only UFS/GCC/SMMU probe at bsd_init entry.
-  "j606f-ufs-probe=1",
+  # Diagnostic run only: read-only UFS adopt + GPT/capacity read test at
+  # bsd_init entry (1 = register snapshot only).
+  "j606f-ufs-probe=2",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,

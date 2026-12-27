@@ -1,4 +1,4 @@
-# SM6115 UFS inventory for TB-J606F
+﻿# SM6115 UFS inventory for TB-J606F
 
 Working inventory for the Stage 6 UFS/root milestone. Nothing here has been
 written to the tablet; all device data below was read through the RAM-only
@@ -12,7 +12,7 @@ board-side background):
 
 | LUN | Size | Logical sector | Contents |
 | --- | --- | --- | --- |
-| `sda` (LUN 0) | 123,371,257,856 B (`30119936` × 4 KiB) | 4096 B | GPT: `recovery_a/b` (sda9/10), `metadata` (sda13), `super` (sda14), `userdata` (sda15), etc. |
+| `sda` (LUN 0) | 123,371,257,856 B (`30119936` 脳 4 KiB) | 4096 B | GPT: `recovery_a/b` (sda9/10), `metadata` (sda13), `super` (sda14), `userdata` (sda15), etc. |
 | `sdb` | 8 MiB | 4096 B | `xbl_a` = sdb1, start 48 (512-B units), size 7168 (3,670,016 B); `xbl_config_a` = sdb2 |
 | `sdc` | 8 MiB | 4096 B | `xbl_b` = sdc1, `xbl_config_b` = sdc2 |
 | `sdd` | 128 MiB | 4096 B | `ALIGN_TO_128K_1`, `cdt`, `ddr` |
@@ -43,7 +43,7 @@ byte offsets are identical to the 4 KiB form.
 
 ## GCC (bengal) UFS resources
 
-GCC base is `0x1400000` (size 0x1f0000) on SM6115 — not `0x100000` as on
+GCC base is `0x1400000` (size 0x1f0000) on SM6115 鈥?not `0x100000` as on
 SM8550. Clock IDs below are the same in the mainline binding
 (`include/dt-bindings/clock/qcom,gcc-sm6115.h`) and the downstream stock DTS.
 
@@ -60,7 +60,7 @@ SM8550. Clock IDs below are the same in the mainline binding
 | `gcc_ufs_clkref_clk` | 165 | 0x8c000 | branch |
 | `gcc_ufs_phy_gdsc` | GDSC 1 | 0x45004 (`gdscr`) | `PWRSTS_OFF_ON` |
 | `gcc_ufs_phy_bcr` | reset 3 | 0x45000 | reset bit 0 |
-| `ref_clk` | — | RPMh `RPM_SMD_XO_CLK_SRC` (19.2 MHz) | not GCC |
+| `ref_clk` | 鈥?| RPMh `RPM_SMD_XO_CLK_SRC` (19.2 MHz) | not GCC |
 
 Suggested branch enable value: bit 0 = 1, and clear/understand the hardware
 gating bit (bit 1) as `gcc-sm6115.c` marks hwcg on both the branch regs and
@@ -95,6 +95,30 @@ SM6115-aware (or a separate SM6115 provider added).
   (revision `31f953f472bc6c06a0483585583283a7fb3ff2ce`), `drivers/ShengUfs`
   (`NativeUfs.cpp`, `GccUfs.h`, `SmmuTakeover.h`, `RootLayout.h`).
 
+## Measured snapshot (2026-12-27, phase-1 probe on hardware)
+
+The read-only probe (`j606f-ufs-probe=1`) panicked at `bsd_init` with:
+
+- UFS HC: `cap=0x15870dff`, `ver=0x00000300`, `hcpid=0`, `is=0`, `ie=0`,
+  `hcs=0x0000000f` (DPS + UTRL/UTMR ready), `hce=1`, `utrl=0x50c33000:0`,
+  `dbr=0`, `rsr=1`, `uic=1`, `a1=0x15a10000`, `a2=0`, `a3=5`, all `uec*` 0.
+  The firmware left the host enabled with UTRL at 0x50c33000 and idle.
+- GCC: `gdsc=0xa8220000` (bit31 powered), `bcr=0`, `axi=0x229`, `ahb=0x9`,
+  `tx=1`, `rx=1`, `uni=0x229`, `ice=0x429`, `aux=0x9`, `sno=1`, `clk=1`
+  (all UFS branches enabled; no clock init needed if adopting firmware state).
+- Apps SMMU: `scr0=0x00250405` 鈥?**CLIENTPD bit0 = 1**, i.e. the client port is
+  disabled and all SMMU traffic bypasses translation; `idr0=0x4c017e32`
+  (50 SMR groups), `idr1=0x50000030` (48 context banks), `idr2=0x00000501`.
+  Stream 0x100 matches SMR[3] = `0x80000100`, `S2CR[3]=0x00000002`
+  (CBNDX 2), `CBAR=0x1f000`, `SCTLR=0` on the CBNDX-2 read. Because
+  CLIENTPD=1 the stale stream entry does not translate DMA; physical addresses
+  work (same conclusion as gta4l's read-only B10.2 gate: CLIENTPD=1 bypasses).
+
+Phase-2 probe (`j606f-ufs-probe=2`) adopts UTRL with a static 16 KiB DMA
+buffer, issues NOP OUT / Query bCurrentPowerMode / START STOP UNIT (LU 0xD0
+power ACTIVE) / TEST UNIT READY / READ CAPACITY(10) / READ(10) of the LUN 0
+GPT header and entries, and panics with the decoded values (read-only).
+
 ## Diagnostic probe (read-only)
 
 `package/J606fUfsProbe.c` (archive recipe `scripts/build-j606f-ufs-probe.py`,
@@ -109,7 +133,7 @@ Firmware build note (2026-12-27): the full macOS package compiles the
 `fenghualu/uefi-j606f` FD with Homebrew clang; that FD crashes in
 `ShmBridgeDxe.dll+0x5394` (FAULT, ESR 0x96000046, FAR 0x10AC000) during DXE on
 this tablet, whereas the Ubuntu-built FD of the same commit (`firmware-linux`
-artifact, sha256 `644efe94…`, used for `boot_vmm.img`) reaches the kernel.
+artifact, sha256 `644efe94鈥, used for `boot_vmm.img`) reaches the kernel.
 Until the macOS FD build is fixed, repack the package payload with the
 Linux-built FD (`shim + FD` gzip + DTB, `mkbootimg` v1) before flashing/booting.
 
