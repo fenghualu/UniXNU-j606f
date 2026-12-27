@@ -42,8 +42,11 @@ The baseline targets iPadOS 17.7.11 (21H461) with 4 KiB CPU pages:
   `fenghualu/uefi-j606f`.
 
 Hardware still to adapt: UFS storage (and an iPadOS root image on a dedicated
-partition to pass root mount), display server, touch, power/battery, audio,
-Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
+partition to pass root mount; inventory in `docs/ufs-sm6115.md`), display
+server/backlight for this unit's Novatek NT36523W panel, Novatek NVT-ts touch,
+power/battery, audio, Wi-Fi/Bluetooth and GPU. Note that the panel and touch
+controller in the `gta4l` Himax references belong to the *other* TB-J606F SKU.
+See `porting.toml` for the per-area record.
 
 ## Hardware summary
 
@@ -52,8 +55,8 @@ Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
 | SoC | Qualcomm SM6115P (SD662), 4x Cortex-A53 + 4x Cortex-A73, GICv3, 19.2 MHz arch timer |
 | RAM | 6 GiB, three live DRAM banks with a hole at `0x7c900000..0x80000000` |
 | Storage | UFS (`ufshc@4804000` + QMP PHY), boot_a on sde11, boot_b on sde31, userdata on sda15 |
-| Display | 11-inch 2000x1200 portrait, BOE + Himax HX83102P (alt. Novatek NT36523W), UEFI GOP framebuffer at `0x5c000000` (1200x2000, stride 4800) |
-| Touch | Himax HX83102E on SPI2 (10 MHz, spi-cpha, irq GPIO86, reset GPIO54) |
+| Display | 11-inch 2000x1200 portrait, **this unit: BOE + Novatek NT36523W** (live ZUI 14 cmdline `msm_drm.dsi_display0=qcom,mdss_dsi_nt36523w_boe_2k_video`; alternate SKU: BOE + Himax HX83102P), UEFI GOP framebuffer at `0x5c000000` (1200x2000, stride 4800) |
+| Touch | **This unit: Novatek NVT-ts on SPI0 CS1** (`spi0.1` at `4a88000.spi`, host-download firmware); alternate SKU: Himax HX83102E on SPI2 (10 MHz, spi-cpha, irq GPIO86, reset GPIO54) |
 | Power | PM6125 + PMI632 + SMB1355 charger, MM8013 fuel gauge (i2c0@0x55), FUSB302B Type-C (irq GPIO97) |
 | Network | WCN3990 Wi-Fi + Bluetooth (Wi-Fi-only TB-J606F variant) |
 | Audio | LPASS + WCD937x codec, four AW88258 speaker amplifiers on i2c0 0x34..0x37 |
@@ -65,7 +68,9 @@ Wi-Fi/Bluetooth and GPU. See `porting.toml` for the per-area record.
 - `configs/j606f_defconfig` — kernel configuration.
 - `dts/j606f.dts` — board hardware DTS (includes `sm6115.dtsi`).
 - `patches/xnu/series` — board patches (empty so far).
-- `porting.toml` — structured porting record (all areas `planned`).
+- `porting.toml` — structured porting record (areas updated as bring-up progresses).
+- `docs/ufs-sm6115.md` — SM6115 UFS controller, GCC, PHY and SMMU inventory for the
+  Stage 6 storage/root milestone.
 - `scripts/package.sh` — packaging entry point compatible with the UniXNU core CLI.
 - `.github/workflows/package.yml` — full cloud build (requires `macos-26` / Xcode
   26.6; `macos-15` fails on `-Wno-unnecessary-virtual-specifier` under `-Werror`).

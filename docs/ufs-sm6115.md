@@ -1,0 +1,111 @@
+# SM6115 UFS inventory for TB-J606F
+
+Working inventory for the Stage 6 UFS/root milestone. Nothing here has been
+written to the tablet; all device data below was read through the RAM-only
+read-only extractor or comes from public sources.
+
+## Live partition layout (measured)
+
+The RAM extractor enumerated `/proc/partitions`, `/sys/class/block/*/{start,size,uevent}`
+and `fdisk -l` (see `docs/notes` in `Yar1klamer/j606f-postmarketos` for the
+board-side background):
+
+| LUN | Size | Logical sector | Contents |
+| --- | --- | --- | --- |
+| `sda` (LUN 0) | 123,371,257,856 B (`30119936` × 4 KiB) | 4096 B | GPT: `recovery_a/b` (sda9/10), `metadata` (sda13), `super` (sda14), `userdata` (sda15), etc. |
+| `sdb` | 8 MiB | 4096 B | `xbl_a` = sdb1, start 48 (512-B units), size 7168 (3,670,016 B); `xbl_config_a` = sdb2 |
+| `sdc` | 8 MiB | 4096 B | `xbl_b` = sdc1, `xbl_config_b` = sdc2 |
+| `sdd` | 128 MiB | 4096 B | `ALIGN_TO_128K_1`, `cdt`, `ddr` |
+| `sde` (boot LUN) | 4 GiB | 4096 B | `boot_a` = sde11 (start 523312, size 196608 = 100,663,296 B), `boot_b` = sde31 (start 1303344, size 196608), `dtbo_a/b` = sde17/sde37, `xbl`-side boot partitions are on sdb/sdc |
+| `sdf` | 128 MiB | 4096 B | `modemst1/2`, `fsg`, `fsc` |
+
+`userdata` (`sda15`) starts at 512-byte unit 26,106,176 and spans 214,853,272
+units: 4 KiB LBA 3,263,272..30,119,930, i.e. 110,004,875,264 bytes. `board.toml`
+stores the 512-byte-unit form (`[userdata] first_lba/last_lba/lba_bytes`); the
+byte offsets are identical to the 4 KiB form.
+
+`boot_a` is Android boot header v2 (base 0, kernel 15,450,736 B gzip, ramdisk
+709,211 B, dtb section 3,126,775 B at offset 16,171,008). Its DTB section holds
+11 FDTs; index 1 (`qcom,msm-id = <0x1bd 0x10000 0x1a4 0x10000>`, 332,785 B) is
+`Resources/DTBs/j606f.dtb` in `fenghualu/uefi-j606f`.
+
+## UFS controller and PHY
+
+| Item | SM6115 value | Source |
+| --- | --- | --- |
+| UFS HC | `ufshc@4804000`, `reg = <0x4804000 0x3000>, <0x4810000 0x8000>` (`std`, `ice`) | mainline `sm6115.dtsi`; stock `stock_live_S120184.dts` |
+| Interrupt | GIC SPI 356, level-high | mainline `sm6115.dtsi` (stock: `<0x0 0x164 0x4>`) |
+| PHY | `phy@4807000` size 0x1000, `qcom,sm6115-qmp-ufs-phy` (stock `qcom,ufs-phy-qmp-v3-660`) | mainline `sm6115.dtsi`; stock DTS |
+| Lanes | 1 per direction (`lanes-per-direction = <1>`) | mainline / stock DTS |
+| SMMU | `<&apps_smmu 0x100 0>` (stream 0x100, mask 0) | mainline `sm6115.dtsi` |
+| Apps SMMU | `iommu@c600000` size 0x80000, `qcom,sm6115-smmu-500` / `arm,mmu-500`, global IRQ GIC SPI 81 + context IRQs 88.. | mainline `sm6115.dtsi` |
+| ICE | `ufsice@4810000`, `qcom,ice` | stock DTS |
+
+## GCC (bengal) UFS resources
+
+GCC base is `0x1400000` (size 0x1f0000) on SM6115 — not `0x100000` as on
+SM8550. Clock IDs below are the same in the mainline binding
+(`include/dt-bindings/clock/qcom,gcc-sm6115.h`) and the downstream stock DTS.
+
+| Resource | Clock ID / reset | GCC offset | Notes (mainline `gcc-sm6115.c`) |
+| --- | --- | --- | --- |
+| `gcc_ufs_phy_axi_clk` (`core_clk`) | 118 | enable/halt 0x45010 (hwcg same reg) | branch |
+| `gcc_sys_noc_ufs_phy_axi_clk` (`bus_aggr_clk`) | 115 | 0x45098 | branch |
+| `gcc_ufs_phy_ahb_clk` (`iface_clk`) | 117 | 0x45014 | branch |
+| `gcc_ufs_phy_unipro_core_clk` (`core_clk_unipro`) | 126 | 0x45040 | branch |
+| `gcc_ufs_phy_tx_symbol_0_clk` | 125 | 0x45018 | `BRANCH_HALT_SKIP` |
+| `gcc_ufs_phy_rx_symbol_0_clk` | 124 | 0x4501c | `BRANCH_HALT_SKIP` |
+| `gcc_ufs_phy_ice_core_clk` | 120 | 0x45044 | branch |
+| `gcc_ufs_phy_phy_aux_clk` | 122 | 0x45078 | branch (PHY ref_aux_clk) |
+| `gcc_ufs_clkref_clk` | 165 | 0x8c000 | branch |
+| `gcc_ufs_phy_gdsc` | GDSC 1 | 0x45004 (`gdscr`) | `PWRSTS_OFF_ON` |
+| `gcc_ufs_phy_bcr` | reset 3 | 0x45000 | reset bit 0 |
+| `ref_clk` | — | RPMh `RPM_SMD_XO_CLK_SRC` (19.2 MHz) | not GCC |
+
+Suggested branch enable value: bit 0 = 1, and clear/understand the hardware
+gating bit (bit 1) as `gcc-sm6115.c` marks hwcg on both the branch regs and
+`GDSCR` (the SM8550 `GccUfs.h` findings about `CLK_OFF` on hardware-gated
+branches apply the same way).
+
+## Differences from ShengUfs's SM8550 target
+
+| Item | ShengUfs (SM8550 "sheng") | TB-J606F (SM6115) |
+| --- | --- | --- |
+| GCC base | 0x00100000 | 0x1400000 |
+| UFS HC | 0x01d84000 | 0x4804000 (ICE 0x4810000) |
+| UFS PHY | 0x01d80000 | 0x4807000 |
+| Apps SMMU | stream 0x60, driver-owned takeover constants | SMMU-500 at 0xc600000, stream 0x100 mask 0 |
+| Storage | UFS + eMMC on sheng | UFS only (LUN sda userdata, sde boot LUN) |
+| Reset/GDSC/clock offsets | 0x77004..0x770e4 / 0x9e000 | 0x45000..0x45098 / 0x8c000 |
+
+The firmware (Mu-Silicium `UFSDxe`) leaves the controller and link in a
+working HS state before DarwinBoot/UniXNU run, so the ShengUfs "adopt
+firmware state" path (request-list takeover, hybrid IRQ/polling completion,
+queued slots) is the right starting point. The hardcoded SM8550 constants and
+SMMU takeover in `NativeUfs.cpp`, `GccUfs.h` and `SmmuTakeover.h` must be made
+SM6115-aware (or a separate SM6115 provider added).
+
+## References
+
+- Mainline: `arch/arm64/boot/dts/qcom/sm6115.dtsi`, `drivers/clk/qcom/gcc-sm6115.c`,
+  `include/dt-bindings/clock/qcom,gcc-sm6115.h`, `drivers/ufs/host/ufs-qcom.c`.
+- Stock downstream DTS: `j606f-postmarketos/docs/notes/stock_dt/stock_live_S120184.dts`
+  (lines ~1864-1960 for `ufsice`/`ufsphy`/`ufshc`, ~3187 for GCC).
+- UniXNU: `docs/porting/ufs.md`, `components.toml` entry `ShengUfs`
+  (revision `31f953f472bc6c06a0483585583283a7fb3ff2ce`), `drivers/ShengUfs`
+  (`NativeUfs.cpp`, `GccUfs.h`, `SmmuTakeover.h`, `RootLayout.h`).
+
+## Next steps
+
+1. Read back the UFS HC capabilities/HCS/HCE, link state (DME_GET `PA_TxGear`,
+   `PA_RxGear`, `PA_PWRMode`, `PA_HSSeries`) and clock/GDSC state via a
+   read-only SM6115 probe (either in UEFI or in the kernel before enabling
+   `CONFIG_XNU_NATIVE_UFS`).
+2. Adapt the ShengUfs constants/takeover for GCC 0x1400000, HC 0x4804000,
+   stream 0x100 / SMMU-500, and verify capacity/GPT/known-block reads.
+3. Build an iPadOS 17.7.11 OS/SystemOS root image (see gta4l
+   `docs/building.md` and `configs`/`userdata` policy) and decide where it
+   lives: a dedicated GPT partition (never an Android partition) for
+   persistence, or a volatile `RamBlock` seed for the first root-mount test.
+4. Enable `CONFIG_XNU_NATIVE_UFS=y`, add `native-ufs-root=1` and
+   `payload.adt.root_match_volume_uuid`, and test with `fastboot boot` first.
