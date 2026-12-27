@@ -629,12 +629,9 @@ J606fUfsBlock::start(IOService *provider)
 	if (diag) {
 		uint8_t probe[J606F_BLOCK];
 		bool ok = j606f_io_blocks(j606f_ud_first, 1, probe, false);
-		panic("J606F-UFS block ready (read-only)
-"
-		    "hcs=%08x dbr=%08x rsr=%08x phys=%08x:%08x
-"
-		    "part=%llx..%llx blk=%08x ro=%x win=%x
-"
+		panic("J606F-UFS block ready (read-only)\n"
+		    "hcs=%08x dbr=%08x rsr=%08x phys=%08x:%08x\n"
+		    "part=%llx..%llx blk=%08x ro=%x win=%x\n"
 		    "first=%08x:%08x:%08x:%08x",
 		    j606f_rd32(j606f_hc, 0x30), j606f_rd32(j606f_hc, 0x58),
 		    j606f_rd32(j606f_hc, 0x60),
