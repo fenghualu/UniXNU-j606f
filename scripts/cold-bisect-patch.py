@@ -79,7 +79,6 @@ def main():
     m.load_segments(data)
 
     group_a_raw = os.environ.get("COLD_GROUP_A", "").strip()
-    group_a = {int(x) for x in group_a_raw.split(",") if x.strip()} if group_a_raw else set()
 
     low, high = m.function_range(m.kernel_symbols(kernel), "_ml_parse_cpu_topology")
     symbols = m.kernel_symbols(kernel)
@@ -111,7 +110,8 @@ def main():
         elif group_a_raw.upper() == "NONE":
             group_a = set()
         else:
-            group_a = {int(x) for x in group_a_raw.split(",") if x.strip()} if group_a_raw else set()
+            group_a = set(cold_sites) if group_a_raw.upper() == "ALL" else (
+                set() if group_a_raw.upper() in ("", "NONE") else {int(x) for x in group_a_raw.split(",") if x.strip()})
         for n in cold_sites:
             delays[n] = 0.0 if n in group_a else float(DELAY_B_SECONDS)
 
