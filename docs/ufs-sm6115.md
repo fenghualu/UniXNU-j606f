@@ -119,6 +119,13 @@ buffer, issues NOP OUT / Query bCurrentPowerMode / START STOP UNIT (LU 0xD0
 power ACTIVE) / TEST UNIT READY / READ CAPACITY(10) / READ(10) of the LUN 0
 GPT header and entries, and panics with the decoded values (read-only).
 
+First phase-2 run (run 52126452755, 2026-12-27): UTRL adoption, NOP OUT,
+Query, SSU, TUR and READ CAPACITY(10) all succeeded; READ CAPACITY returned
+`last=0x01cb97ff`, `blk=0x1000` (30,119,936 × 4096 = 123,371,257,856 B),
+exactly matching the measured LUN 0 `sda` size. The GPT check failed only
+because `rd_cdb` requested LBA 0 (protective MBR) instead of LBA 1 (primary
+GPT header); corrected to LBA 1 for the next run.
+
 ## Diagnostic probe (read-only)
 
 `package/J606fUfsProbe.c` (archive recipe `scripts/build-j606f-ufs-probe.py`,

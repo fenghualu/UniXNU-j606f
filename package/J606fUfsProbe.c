@@ -336,7 +336,8 @@ j606f_ufs_read_test(uintptr_t hc)
 	const uint8_t *ents;
 	uint8_t tur_cdb[6] = { 0, 0, 0, 0, 0, 0 };
 	uint8_t cap_cdb[10] = { 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-	uint8_t rd_cdb[10] = { 0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
+	// LBA 0 is the protective MBR; the primary GPT header is at LBA 1.
+	uint8_t rd_cdb[10] = { 0x28, 0, 0, 0, 0, 1, 0, 0, 1, 0 };
 	uint8_t ent_cdb[10] = { 0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0 };
 	uint8_t ssu_cdb[6] = { 0x1b, 0, 0, 0, 0x10, 0 };
 
