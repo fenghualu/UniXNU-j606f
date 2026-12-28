@@ -776,7 +776,7 @@ J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 		}
 	}
 	IOLockUnlock(j606f_gate);
-	IOFree(bounce, J606F_DATA_BYTES + J606F_BLOCK);
+	IOFreeAligned(bounce, J606F_DATA_BYTES + J606F_BLOCK);
 	completion->action(completion->target, completion->parameter,
 	    status, done);
 	return kIOReturnSuccess;
