@@ -136,7 +136,6 @@ kernel_args = [
   # Publish the SM6115 UFS IOBlockStorageDevice and SHNGROOT OS/SystemOS
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
-  "j606f-ufs-block-probe=1",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,

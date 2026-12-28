@@ -423,7 +423,7 @@ j606f_parse_shngroot(uint64_t part_first)
 	}
 	j606f_win_count = 0;
 	for (uint32_t i = 0; i < count; i++) {
-		const uint8_t *e = manifest + 32 + 128U * i;
+		const uint8_t *e = manifest + 24 + 128U * i;
 		uint32_t name_len = 0;
 		while (name_len < 31 && e[name_len] != 0) {
 			j606f_win_name[j606f_win_count][name_len] = (char)e[name_len];
