@@ -449,6 +449,7 @@ class J606fUfsBlock : public IOBlockStorageDevice {
 	uint64_t fBaseLba;
 	uint64_t fBlockCount;
 	bool fWindow;
+	bool f512Emulation;
 public:
 	bool initWindow(const char *name, uint64_t first, uint64_t last);
 	IOService *probe(IOService *provider, SInt32 *score) override;
@@ -496,6 +497,7 @@ J606fUfsBlock::initWindow(const char *name, uint64_t first, uint64_t last)
 	fBaseLba = first;
 	fBlockCount = last - first + 1ULL;
 	fWindow = true;
+	f512Emulation = true;
 	setName(name);
 	return true;
 }
@@ -605,6 +607,7 @@ J606fUfsBlock::start(IOService *provider)
 	fBaseLba = j606f_ud_first;
 	fBlockCount = j606f_ud_last - j606f_ud_first + 1ULL;
 	fWindow = false;
+	f512Emulation = false;
 	if (!IOBlockStorageDevice::start(provider)) {
 		return false;
 	}
@@ -690,47 +693,85 @@ J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	if (write && !j606f_writable) {
 		return kIOReturnNotWritable;
 	}
-	UInt64 capacity = fBlockCount;
+	const UInt64 logical = f512Emulation ? 512ULL : (UInt64)j606f_block_size;
+	const UInt64 capacity = f512Emulation ? (fBlockCount * (j606f_block_size / 512ULL)) : fBlockCount;
 	if (!j606f_ready || block >= capacity || nblks > capacity - block ||
-	    (UInt64)buffer->getLength() < nblks * (UInt64)j606f_block_size) {
+	    (UInt64)buffer->getLength() < nblks * logical) {
 		return kIOReturnBadArgument;
 	}
-	uint8_t *bounce = (uint8_t *)IOMallocAligned(J606F_DATA_BYTES, PAGE_SIZE);
+	uint8_t *bounce = (uint8_t *)IOMallocAligned(J606F_DATA_BYTES + J606F_BLOCK, PAGE_SIZE);
 	if (!bounce) {
 		return kIOReturnNoMemory;
 	}
+	uint8_t *full = bounce + J606F_BLOCK;
 	IOReturn status = kIOReturnSuccess;
 	UInt64 done = 0;
-	UInt64 abs = fBaseLba + block;
 	IOLockLock(j606f_gate);
-	while (done < nblks && status == kIOReturnSuccess) {
-		UInt64 chunk = nblks - done;
-		if (chunk > J606F_MAX_CHUNK) {
-			chunk = J606F_MAX_CHUNK;
-		}
-		if (write) {
-			buffer->readBytes(done * (UInt64)j606f_block_size, bounce,
-			    chunk * (UInt64)j606f_block_size);
-			if (!j606f_io_blocks(abs + done, (uint32_t)chunk, bounce, true)) {
-				j606f_write_errors++;
-				status = kIOReturnIOError;
-				break;
+	if (!f512Emulation) {
+		UInt64 abs = fBaseLba + block;
+		while (done < nblks && status == kIOReturnSuccess) {
+			UInt64 chunk = nblks - done;
+			if (chunk > J606F_MAX_CHUNK) {
+				chunk = J606F_MAX_CHUNK;
 			}
-		} else {
-			if (!j606f_io_blocks(abs + done, (uint32_t)chunk, bounce, false)) {
-				j606f_read_errors++;
-				status = kIOReturnIOError;
-				break;
+			if (write) {
+				buffer->readBytes(done * logical, full, chunk * logical);
+				if (!j606f_io_blocks(abs + done, (uint32_t)chunk, full, true)) {
+					j606f_write_errors++;
+					status = kIOReturnIOError;
+					break;
+				}
+			} else {
+				if (!j606f_io_blocks(abs + done, (uint32_t)chunk, full, false)) {
+					j606f_read_errors++;
+					status = kIOReturnIOError;
+					break;
+				}
+				buffer->writeBytes(done * logical, full, chunk * logical);
 			}
-			buffer->writeBytes(done * (UInt64)j606f_block_size, bounce,
-			    chunk * (UInt64)j606f_block_size);
+			done += chunk;
 		}
-		done += chunk;
+	} else {
+		// The IPSW dmg disk images carry 512-byte-sector GPTs, while the UFS
+		// host publishes 4096-byte logical blocks. Emulate 512-byte blocks with
+		// read-modify-write on partial 4 KiB hardware blocks.
+		UInt64 totalBytes = nblks * logical;
+		while (done < totalBytes && status == kIOReturnSuccess) {
+			UInt64 relByte = block * logical + done;
+			UInt64 hwLba = fBaseLba + relByte / j606f_block_size;
+			UInt32 off = (uint32_t)(relByte % j606f_block_size);
+			UInt32 chunk = (uint32_t)(j606f_block_size - off);
+			if ((UInt64)chunk > totalBytes - done) {
+				chunk = (uint32_t)(totalBytes - done);
+			}
+			bool partial = (off != 0 || chunk != j606f_block_size);
+			if (write) {
+				if (partial && !j606f_io_blocks(hwLba, 1, full, false)) {
+					j606f_write_errors++;
+					status = kIOReturnIOError;
+					break;
+				}
+				buffer->readBytes(done, full + off, chunk);
+				if (!j606f_io_blocks(hwLba, 1, full, true)) {
+					j606f_write_errors++;
+					status = kIOReturnIOError;
+					break;
+				}
+			} else {
+				if (!j606f_io_blocks(hwLba, 1, full, false)) {
+					j606f_read_errors++;
+					status = kIOReturnIOError;
+					break;
+				}
+				buffer->writeBytes(done, full + off, chunk);
+			}
+			done += chunk;
+		}
 	}
 	IOLockUnlock(j606f_gate);
-	IOFree(bounce, J606F_DATA_BYTES);
+	IOFree(bounce, J606F_DATA_BYTES + J606F_BLOCK);
 	completion->action(completion->target, completion->parameter,
-	    status, done * (UInt64)j606f_block_size);
+	    status, done);
 	return kIOReturnSuccess;
 }
 
@@ -748,7 +789,7 @@ J606fUfsBlock::doGetFormatCapacities(UInt64 *capacities,
 	if (!capacities || capacitiesMaxCount < 1) {
 		return 0;
 	}
-	capacities[0] = fBlockCount * (UInt64)j606f_block_size;
+	capacities[0] = fBlockCount * (f512Emulation ? 512ULL : (UInt64)j606f_block_size);
 	return 1;
 }
 
@@ -763,7 +804,7 @@ char *J606fUfsBlock::getAdditionalDeviceInfoString()
 IOReturn J606fUfsBlock::reportBlockSize(UInt64 *blockSize)
 {
 	if (!blockSize) return kIOReturnBadArgument;
-	*blockSize = j606f_block_size;
+	*blockSize = f512Emulation ? 512ULL : (UInt64)j606f_block_size;
 	return kIOReturnSuccess;
 }
 
@@ -777,7 +818,7 @@ IOReturn J606fUfsBlock::reportEjectability(bool *isEjectable)
 IOReturn J606fUfsBlock::reportMaxValidBlock(UInt64 *maxBlock)
 {
 	if (!maxBlock) return kIOReturnBadArgument;
-	*maxBlock = fBlockCount - 1ULL;
+	*maxBlock = (fBlockCount * (f512Emulation ? (j606f_block_size / 512U) : 1U)) - 1ULL;
 	return kIOReturnSuccess;
 }
 
