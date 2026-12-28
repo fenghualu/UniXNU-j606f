@@ -170,6 +170,13 @@ j606f_put_be32(uint8_t *p, uint32_t v)
 }
 
 static uint32_t
+j606f_get_be32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint32_t
 j606f_get_le32(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -277,7 +284,7 @@ j606f_query(uint32_t kind, uint8_t opcode, uint8_t idn, uint32_t *value)
 		return 0xFU;
 	}
 	j606f_clean_inv(j606f_buf, J606F_BUF_BYTES);
-	*value = j606f_get_le32(ucd + J606F_RSP_REL + 20);
+	*value = j606f_get_be32(ucd + J606F_RSP_REL + 20);
 	return *(volatile uint32_t *)(j606f_buf + 8) & 0xFFU;
 }
 
@@ -592,8 +599,8 @@ J606fUfsBlock::start(IOService *provider)
 		}
 		uint8_t cap_cdb[10] = { 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 		struct j606f_ufs_status rc = j606f_command(0, cap_cdb, 10, 1, 8);
-		uint32_t last_lba = j606f_get_le32(j606f_buf + J606F_DATA_OFF);
-		j606f_block_size = j606f_get_le32(j606f_buf + J606F_DATA_OFF + 4);
+		uint32_t last_lba = j606f_get_be32(j606f_buf + J606F_DATA_OFF);
+		j606f_block_size = j606f_get_be32(j606f_buf + J606F_DATA_OFF + 4);
 		if (rc.ocs != 0 || rc.scsi != 0 || j606f_block_size != J606F_BLOCK) {
 			panic("J606F-UFS block: capacity failed %x/%02x/%02x last=%08x blk=%08x",
 			    rc.ocs, rc.response, rc.scsi, last_lba, j606f_block_size);
