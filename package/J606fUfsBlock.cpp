@@ -26,6 +26,10 @@
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
 #include <IOKit/storage/IOStorage.h>
+#include <IOKit/storage/IOStorageDeviceCharacteristics.h>
+#include <IOKit/storage/IOStorageProtocolCharacteristics.h>
+#include <libkern/c++/OSIterator.h>
+#include <kern/thread.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSString.h>
 #include <kern/debug.h>
@@ -64,6 +68,7 @@ static uint32_t j606f_win_count;
 static uint64_t j606f_win_first[2];
 static uint64_t j606f_win_last[2];
 static char j606f_win_name[2][32];
+static IOService *j606f_root_service;
 static bool j606f_ready;
 static bool j606f_writable;
 static uint32_t j606f_read_errors;
@@ -432,9 +437,12 @@ j606f_parse_shngroot(uint64_t part_first)
 		j606f_win_name[j606f_win_count][name_len] = 0;
 		bool is_os = memcmp(j606f_win_name[j606f_win_count], "OS", 3) == 0;
 		bool is_sys = memcmp(j606f_win_name[j606f_win_count], "SystemOS", 9) == 0;
-		uint64_t offset = j606f_get_le64(e + 8);
-		uint64_t size = j606f_get_le64(e + 16);
+		uint64_t offset = j606f_get_le64(e + 32);
+		uint64_t size = j606f_get_le64(e + 40);
+		uint32_t block = j606f_get_le32(e + 48);
+		uint32_t flags = j606f_get_le32(e + 52);
 		if ((is_os || is_sys) && j606f_win_count < 2 &&
+		    block == 512 && (flags & 1U) != 0 &&
 		    (offset % J606F_BLOCK) == 0 && (size % J606F_BLOCK) == 0 &&
 		    size > 0 && offset + size <=
 		    (j606f_ud_last - j606f_ud_first + 1ULL) * (uint64_t)J606F_BLOCK &&
@@ -449,6 +457,55 @@ j606f_parse_shngroot(uint64_t part_first)
 		}
 	}
 	return j606f_win_count > 0;
+}
+
+// Mirror the proven ShengUfs window properties: internal virtual interconnect
+// so Disk Arbitration mounts these windows during boot, and solid-state medium
+// characteristics so XNU does not treat the root disk as rotating.
+static void
+j606f_set_internal_properties(IOService *service)
+{
+	OSDictionary *protocol = OSDictionary::withCapacity(2);
+	OSString *location = OSString::withCString(kIOPropertyInternalKey);
+	OSString *interconnect = OSString::withCString(kIOPropertyPhysicalInterconnectTypeVirtual);
+	if (protocol && location && interconnect &&
+	    protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey, location) &&
+	    protocol->setObject(kIOPropertyPhysicalInterconnectTypeKey, interconnect)) {
+		service->setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
+	}
+	OSSafeReleaseNULL(interconnect);
+	OSSafeReleaseNULL(location);
+	OSSafeReleaseNULL(protocol);
+	OSDictionary *characteristics = OSDictionary::withCapacity(1);
+	OSString *medium = OSString::withCString(kIOPropertyMediumTypeSolidStateKey);
+	if (characteristics && medium &&
+	    characteristics->setObject(kIOPropertyMediumTypeKey, medium)) {
+		service->setProperty(kIOPropertyDeviceCharacteristicsKey, characteristics);
+	}
+	OSSafeReleaseNULL(medium);
+	OSSafeReleaseNULL(characteristics);
+}
+
+static bool
+j606f_media_uuid_exists(const char *uuid)
+{
+	OSDictionary *matching = IOService::serviceMatching("IOMedia");
+	OSDictionary *properties = OSDictionary::withCapacity(1);
+	OSString *wanted = OSString::withCString(uuid);
+	bool found = false;
+	if (matching && properties && wanted &&
+	    properties->setObject("UUID", wanted) &&
+	    matching->setObject("IOPropertyMatch", properties)) {
+		OSIterator *iterator = IOService::getMatchingServices(matching);
+		if (iterator) {
+			found = iterator->getNextObject() != nullptr;
+			iterator->release();
+		}
+	}
+	OSSafeReleaseNULL(wanted);
+	OSSafeReleaseNULL(properties);
+	OSSafeReleaseNULL(matching);
+	return found;
 }
 
 class J606fUfsBlock : public IOBlockStorageDevice {
@@ -495,6 +552,54 @@ public:
 
 OSDefineMetaClassAndStructors(J606fUfsBlock, IOBlockStorageDevice)
 
+// Publish SystemOS first, then OS, waiting for each APFS volume's IOMedia UUID
+// before exposing the next window (same ordering as the gta4l/ShengUfs root
+// publisher). UUIDs are the signed APFS volume UUIDs of the pinned 21H461
+// OS/SystemOS disk images.
+static void
+j606f_publish_thread(void *, wait_result_t)
+{
+	const char *const names[2] = { "SystemOS", "OS" };
+	const char *const uuids[2] = {
+		"8846FE78-2910-4297-AF97-D59BB6F8FC16",
+		"04769D26-2CA0-4825-B443-E2E5F88300F2",
+	};
+	for (unsigned pass = 0; pass < 2; pass++) {
+		int index = -1;
+		for (uint32_t i = 0; i < j606f_win_count; i++) {
+			if (!strcmp(j606f_win_name[i], names[pass])) {
+				index = (int)i;
+				break;
+			}
+		}
+		if (index < 0) {
+			panic("J606F-UFS block: missing %s window", names[pass]);
+		}
+		J606fUfsBlock *child = new J606fUfsBlock;
+		if (!child ||
+		    !child->initWindow(j606f_win_name[index],
+		        j606f_win_first[index], j606f_win_last[index]) ||
+		    !child->attach(j606f_root_service) ||
+		    !child->start(j606f_root_service)) {
+			panic("J606F-UFS block: window %s attach failed", names[pass]);
+		}
+		for (unsigned tick = 0; tick < 300; tick++) {
+			if (j606f_media_uuid_exists(uuids[pass])) {
+				break;
+			}
+			IOSleep(100);
+		}
+		if (!j606f_media_uuid_exists(uuids[pass])) {
+			panic("J606F-UFS block: %s media UUID %s not ready",
+			    names[pass], uuids[pass]);
+		}
+	}
+	if (j606f_root_service) {
+		j606f_root_service->release();
+		j606f_root_service = nullptr;
+	}
+}
+
 bool
 J606fUfsBlock::initWindow(const char *name, uint64_t first, uint64_t last)
 {
@@ -534,10 +639,12 @@ J606fUfsBlock::start(IOService *provider)
 		if (!j606f_ready || !IOBlockStorageDevice::start(provider)) {
 			return false;
 		}
-		setProperty(kIOMaximumBlockCountReadKey, (unsigned long long)J606F_MAX_CHUNK, 32);
+		setProperty(kIOMaximumBlockCountReadKey,
+		    (unsigned long long)(J606F_MAX_CHUNK * (J606F_BLOCK / 512U)), 32);
 		setProperty(kIOMaximumByteCountReadKey,
 		    (unsigned long long)(J606F_MAX_CHUNK * J606F_BLOCK), 32);
 		setProperty(kIOMaximumSegmentCountReadKey, (unsigned long long)1, 32);
+		j606f_set_internal_properties(this);
 		registerService();
 		return true;
 	}
@@ -622,19 +729,21 @@ J606fUfsBlock::start(IOService *provider)
 	setProperty(kIOMaximumByteCountReadKey,
 	    (unsigned long long)(J606F_MAX_CHUNK * J606F_BLOCK), 32);
 	setProperty(kIOMaximumSegmentCountReadKey, (unsigned long long)1, 32);
-	registerService();
 	uint32_t windows = 0;
 	if (native_root && j606f_parse_shngroot(j606f_ud_first)) {
-		for (uint32_t i = 0; i < j606f_win_count; i++) {
-			J606fUfsBlock *child = new J606fUfsBlock;
-			if (child && child->initWindow(j606f_win_name[i],
-			    j606f_win_first[i], j606f_win_last[i]) &&
-			    child->attach(this) && child->start(this)) {
-				windows++;
-			} else {
-				panic("J606F-UFS block: window %u attach failed", i);
-			}
+		windows = j606f_win_count;
+		j606f_root_service = this;
+		retain();
+		thread_t thread = nullptr;
+		if (kernel_thread_start(j606f_publish_thread, nullptr, &thread) != KERN_SUCCESS) {
+			release();
+			j606f_root_service = nullptr;
+			panic("J606F-UFS block: publisher thread failed");
 		}
+		thread_deallocate(thread);
+	} else {
+		j606f_set_internal_properties(this);
+		registerService();
 	}
 	if (diag) {
 		uint8_t probe[J606F_BLOCK];
