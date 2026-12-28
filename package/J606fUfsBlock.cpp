@@ -443,12 +443,13 @@ j606f_parse_shngroot(uint64_t part_first)
 		uint32_t flags = j606f_get_le32(e + 52);
 		if ((is_os || is_sys) && j606f_win_count < 2 &&
 		    block == 512 && (flags & 1U) != 0 &&
-		    (offset % J606F_BLOCK) == 0 && (size % J606F_BLOCK) == 0 &&
+		    (offset % J606F_BLOCK) == 0 && (size % 512ULL) == 0 &&
 		    size > 0 && offset + size <=
 		    (j606f_ud_last - j606f_ud_first + 1ULL) * (uint64_t)J606F_BLOCK &&
 		    part_first + offset / J606F_BLOCK <= J606F_MAX_LBA) {
 			uint64_t first = part_first + offset / J606F_BLOCK;
-			uint64_t last = first + size / J606F_BLOCK - 1ULL;
+			uint64_t blocks = (size + J606F_BLOCK - 1ULL) / J606F_BLOCK;
+			uint64_t last = first + blocks - 1ULL;
 			if (last <= J606F_MAX_LBA) {
 				j606f_win_first[j606f_win_count] = first;
 				j606f_win_last[j606f_win_count] = last;
