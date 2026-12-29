@@ -214,6 +214,13 @@ boot_partition_bytes = 100663296
 board-id = 12
 security-domain = 1
 
+# Development-only 48-byte bring-up identity for launchd's /sbin/mount phase
+# (SHA-384 of "J606fBringup.BootSet.v1\0"). This is an opaque placeholder,
+# not an Apple or owner signature, and authenticates nothing; without it
+# mount[3] exits 66 because /chosen/boot-manifest-hash is missing.
+[adt.chosen.bytes]
+boot-manifest-hash = "3f80fa86cd178bfabcb3aa46eb55be57e8480d9837ae656c3a295835c71c581bec3cf623adc056318fb0d9e81d2d44c8"
+
 # The Tab P11 has no mechanical Home button: hold is power, voldown/volup are
 # the volume rocker. MobileGestalt/SpringBoard then use gesture unlock.
 [adt.buttons]
