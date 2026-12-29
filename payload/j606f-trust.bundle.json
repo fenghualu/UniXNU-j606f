@@ -1,0 +1,13 @@
+{
+  "source": "iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw",
+  "modules": [
+    "StaticTrustCache (044-76040-038.dmg.trustcache IM4P payload)",
+    "Cryptex1,SystemTrustCache (044-76034-038.dmg.trustcache IM4P payload)"
+  ],
+  "modules_sha256": [
+    "da88460e6e513438d5307e5c526f76497a74754476a24da29f239f0c90120fc2",
+    "d121ba89167e03aafd00fa687c30cd8ebc4ccafd10c1408adb2ba3de12403651"
+  ],
+  "bundle_sha256": "7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7",
+  "bytes": 61356
+}

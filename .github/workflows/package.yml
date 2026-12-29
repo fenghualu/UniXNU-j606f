@@ -163,7 +163,8 @@ jobs:
           fi
           scripts/package.sh \
             --os "$OS_PROFILE" \
-            --uefi ../uefi-j606f
+            --uefi ../uefi-j606f \
+            --trust-cache payload/j606f-trust.bundle
 
       - name: kernel debug artifact
         if: always()
