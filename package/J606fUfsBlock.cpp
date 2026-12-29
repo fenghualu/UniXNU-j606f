@@ -1055,7 +1055,6 @@ j606f_media_by_uuid(const char *uuid, dev_t *out_dev, char *out_path, size_t out
 	return found;
 }
 
-static volatile uint32_t j606f_owner_diag_seen;
 int
 native_verified_block_root_authorized(dev_t device)
 {
