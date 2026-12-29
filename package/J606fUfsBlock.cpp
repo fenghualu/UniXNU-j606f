@@ -1061,12 +1061,12 @@ native_verified_block_root_authorized(dev_t device)
 	if (!j606f_ready || j606f_writable) {
 		return 0;
 	}
-	dev_t os_dev = NODEV, sys_dev = NODEV;
+	dev_t os_dev = (dev_t)-1, sys_dev = (dev_t)-1;
 	if (!j606f_media_by_uuid(j606f_os_vol_uuid, &os_dev, nullptr, 0)) {
 		return 0;
 	}
 	(void)j606f_media_by_uuid(j606f_sys_vol_uuid, &sys_dev, nullptr, 0);
-	return (device == os_dev || (sys_dev != NODEV && device == sys_dev)) ? 1 : 0;
+	return (device == os_dev || (sys_dev != (dev_t)-1 && device == sys_dev)) ? 1 : 0;
 }
 
 int
