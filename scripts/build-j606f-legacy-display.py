@@ -95,22 +95,53 @@ def record(path):
 
 
 def bootstrap(reason):
+    """First-pass archive: link only the two entry symbols the offline-legacy
+    kernel hooks reference, so the pass-1 kernel can be prelinked. The pass-2
+    build replaces this with the real NativeLegacyDisplay archive."""
+    stub_src = OUT / 'BootstrapDisplayStub.c'
+    stub_obj = OUT / 'BootstrapDisplayStub.o'
+    stub_src.write_text(
+        '/* Bootstrap only: the next kernel build links the real Legacy display archive. */\n'
+        'void native_legacy_display_probe(void) {}\n'
+        'void native_legacy_display_late_probe(void) {}\n')
+    compiled = False
+    for rec_path in (C_RECORD, PROBE_RECORD):
+        if not rec_path.is_file():
+            continue
+        try:
+            rec = record(rec_path)
+            arguments = list(rec['arguments'])
+            arguments[arguments.index(rec['file'])] = str(stub_src)
+            arguments[arguments.index('-o') + 1] = str(stub_obj)
+            arguments += ['-Wno-missing-include-dirs', '-Wno-unused-parameter']
+            run(arguments, cwd=rec['directory'])
+            compiled = stub_obj.is_file()
+            if compiled:
+                break
+        except Exception:
+            compiled = False
     ARCHIVE.unlink(missing_ok=True)
-    tool('ar')
-    run([tool('ar'), 'rcs', ARCHIVE])
+    if compiled:
+        run([tool('ar'), 'rcs', str(ARCHIVE), str(stub_obj)],
+            env=dict(os.environ, ZERO_AR_DATE='1'))
+        objects = ['BootstrapDisplayStub.o']
+    else:
+        run([tool('ar'), 'rcs', ARCHIVE])
+        objects = []
+    digest = sha256(ARCHIVE)
     report = {
         'schema_version': 1,
-        'mode': 'bootstrap no-op; the display archive needs the reference '
-                'candidate, its runtime observation and a prior kernel build',
+        'mode': 'bootstrap stub; the display archive needs a previous board '
+                'kernel (pre-pass) and its original-family prelink report',
         'reason': reason,
-        'archive': {'path': str(ARCHIVE), 'sha256': sha256(ARCHIVE),
-                    'objects': []},
+        'archive': {'path': str(ARCHIVE), 'sha256': digest, 'objects': objects},
+        'archive_sha256': digest,
         'runtime_observation_qualified': False,
         'original_instructions_modified': False,
         'display_presented': False,
     }
     (OUT / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
-    print(f'j606f Legacy display: {reason}; linked an empty bootstrap archive')
+    print(f'j606f Legacy display: {reason}; linked a bootstrap stub archive')
     raise SystemExit(0)
 
 
