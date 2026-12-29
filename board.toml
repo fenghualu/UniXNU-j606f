@@ -192,6 +192,9 @@ chip_id = "8011"
 # (044-76040-038.dmg), same as the verified SM6115 gta4l 17.7.11 port.
 root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
 unique_chip_id = "required"
+# The Data seed is a packed DBRDISK1 image, so DarwinBoot publishes
+# /chosen/memory-map/PackedRAMDisk and NativeRamBlock expands only its extents.
+packed_data_ramdisk = true
 
 [userdata]
 # Measured from the live TB-J606F GPT (512-byte logical sectors, UFS LUN sda):
@@ -214,12 +217,9 @@ boot_partition_bytes = 100663296
 board-id = 12
 security-domain = 1
 
-# Development-only 48-byte bring-up identity for launchd's /sbin/mount phase
-# (SHA-384 of "J606fBringup.BootSet.v1\0"). This is an opaque placeholder,
-# not an Apple or owner signature, and authenticates nothing; without it
-# mount[3] exits 66 because /chosen/boot-manifest-hash is missing.
-[adt.chosen.bytes]
-boot-manifest-hash = "3f80fa86cd178bfabcb3aa46eb55be57e8480d9837ae656c3a295835c71c581bec3cf623adc056318fb0d9e81d2d44c8"
+# The /chosen/boot-manifest-hash is published at runtime by the owner boot
+# manifest path from J606fUfsBlock's per-volume placeholder digests; do not
+# pre-populate it here or the publisher refuses to replace it.
 
 # The Tab P11 has no mechanical Home button: hold is power, voldown/volup are
 # the volume rocker. MobileGestalt/SpringBoard then use gesture unlock.

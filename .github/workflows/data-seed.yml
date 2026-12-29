@@ -26,6 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           git -C UniXNU submodule update --init --depth 1 drivers/DarwinBoot
+      - name: fetch device sources
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 ../UniXNU/unixnu fetch -D .
       - name: fetch OS disk image from the pinned IPSW
         working-directory: device
         run: |
