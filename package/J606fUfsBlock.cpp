@@ -852,40 +852,48 @@ J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 			done += chunk;
 		}
 	} else {
-		// The IPSW dmg disk images carry 512-byte-sector GPTs, while the UFS
-		// host publishes 4096-byte logical blocks. Emulate 512-byte blocks with
-		// read-modify-write on partial 4 KiB hardware blocks.
+		// Read contiguous 4 KiB hardware blocks in batches (up to 8 KiB per
+		// READ(10)), then slice 512-byte logical sectors from the bounce buffer.
+		// One hardware read per 8 logical sectors avoids 8x read amplification
+		// during the multi-gigabyte SystemOS / dyld shared cache mount.
 		UInt64 totalBytes = nblks * logical;
 		while (done < totalBytes && status == kIOReturnSuccess) {
 			UInt64 relByte = block * logical + done;
 			UInt64 hwLba = fBaseLba + relByte / j606f_block_size;
 			UInt32 off = (uint32_t)(relByte % j606f_block_size);
-			UInt32 chunk = (uint32_t)(j606f_block_size - off);
-			if ((UInt64)chunk > totalBytes - done) {
-				chunk = (uint32_t)(totalBytes - done);
+			UInt32 want = (uint32_t)((totalBytes - done < J606F_DATA_BYTES - off)
+			    ? (totalBytes - done) : (J606F_DATA_BYTES - off));
+			UInt32 hwBlocks = (off + want + j606f_block_size - 1U) / j606f_block_size;
+			if (hwBlocks > J606F_MAX_CHUNK) {
+				hwBlocks = J606F_MAX_CHUNK;
 			}
-			bool partial = (off != 0 || chunk != j606f_block_size);
+			UInt32 hwBytes = hwBlocks * j606f_block_size;
+			if (want > hwBytes - off) {
+				want = hwBytes - off;
+			}
 			if (write) {
-				if (partial && !j606f_io_blocks(hwLba, 1, full, false)) {
-					j606f_write_errors++;
-					status = kIOReturnIOError;
-					break;
+				if (off != 0 || want != hwBytes) {
+					if (!j606f_io_blocks(hwLba, hwBlocks, full, false)) {
+						j606f_write_errors++;
+						status = kIOReturnIOError;
+						break;
+					}
 				}
-				buffer->readBytes(done, full + off, chunk);
-				if (!j606f_io_blocks(hwLba, 1, full, true)) {
+				buffer->readBytes(done, full + off, want);
+				if (!j606f_io_blocks(hwLba, hwBlocks, full, true)) {
 					j606f_write_errors++;
 					status = kIOReturnIOError;
 					break;
 				}
 			} else {
-				if (!j606f_io_blocks(hwLba, 1, full, false)) {
+				if (!j606f_io_blocks(hwLba, hwBlocks, full, false)) {
 					j606f_read_errors++;
 					status = kIOReturnIOError;
 					break;
 				}
-				buffer->writeBytes(done, full + off, chunk);
+				buffer->writeBytes(done, full + off, want);
 			}
-			done += chunk;
+			done += want;
 		}
 	}
 	IOLockUnlock(j606f_gate);
@@ -1077,11 +1085,8 @@ native_verified_block_volume_device(const char *uuid, dev_t *device,
 		return 0;
 	}
 	if (!j606f_media_by_uuid(uuid, device, path, size)) {
-		panic("J606F owner volume not found %.36s", uuid);
 		return 0;
 	}
-	panic("J606F owner volume %.36s dev=%x path=%s", uuid,
-	    (unsigned)*device, path);
 	return native_verified_block_root_authorized(*device);
 }
 }
