@@ -76,7 +76,7 @@ static bool j606f_ready;
 static bool j606f_writable;
 static uint32_t j606f_read_errors;
 static uint32_t j606f_write_errors;
-static volatile uint64_t j606f_io_calls;
+static uint64_t j606f_io_calls;
 
 static inline uint32_t
 j606f_rd32(uintptr_t base, uint32_t off)
