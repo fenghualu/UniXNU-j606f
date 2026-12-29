@@ -3,3 +3,5 @@
 j606f-ufs-probe.patch
 # Register the SM6115 UFS IOBlockStorageDevice personality with IOKit early.
 j606f-ufs-block-personality.patch
+# Allow bring-up on non-Apple hardware with an owner-signed root image.
+j606f-rootauth-bypass.patch

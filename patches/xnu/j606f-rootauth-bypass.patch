@@ -1,0 +1,13 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1034,7 +1034,13 @@
+ 			if (autherr && !owner_authorized) {
+-				panic("rootvp not authenticated after mounting");
++				int skip = 0;
++				if (!PE_parse_boot_argn("j606f-skip-rootauth", &skip, sizeof(skip)) || !skip) {
++					panic("rootvp not authenticated after mounting");
++				}
++				printf("j606f: root authentication skipped (autherr=%d)\n", autherr);
+ 			}
+ #if defined(XNU_OWNER_ROOT_TRUST) && XNU_OWNER_ROOT_TRUST
+ 			{
