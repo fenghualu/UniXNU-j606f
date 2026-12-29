@@ -1,6 +1,6 @@
 --- a/bsd/kern/bsd_init.c
 +++ b/bsd/kern/bsd_init.c
-@@ -1034,7 +1034,13 @@
+@@ -1034,5 +1034,9 @@
  			if (autherr && !owner_authorized) {
 -				panic("rootvp not authenticated after mounting");
 +				int skip = 0;
