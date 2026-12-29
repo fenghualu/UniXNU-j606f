@@ -508,7 +508,6 @@ cleaned += ['-Wall', '-Wextra', '-Wno-error', '-Wno-sign-conversion',
             '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
             '-Wno-missing-designated-field-initializers',
-            '-Wno-unused-but-set-global',
             '-I', str(ROOT / '.cache/xnu-work/osfmk')]
 probe_compile = subprocess.run([str(value) for value in cleaned],
                                cwd=compile_record['directory'],

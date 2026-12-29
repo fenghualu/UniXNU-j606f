@@ -8,6 +8,7 @@
 // prepare hook reports "no writer active", the anchor declines, and the
 // stage text is discarded.  A real strong implementation, if the board
 // enables it later, overrides every definition here.
+#include <stddef.h>
 #include <stdint.h>
 
 __attribute__((weak)) int
@@ -60,3 +61,23 @@ gta4l_dsi_panel_wake(void)
 {
 	return 0;
 }
+
+/* j606f bring-up: the board probe is shared with gta4l and still references
+ * gta4l's UFS probe hooks and the fork's native RAM block readiness flag.
+ * Those archives are not part of j606f yet; weak no-op fallbacks keep the
+ * display path linkable while still allowing a real definition to override. */
+__attribute__((weak)) void
+gta4l_s5z22_probe_line(char *out, size_t size)
+{
+	(void)out;
+	(void)size;
+}
+
+__attribute__((weak)) void
+gta4l_s5z26_probe_line(char *out, size_t size)
+{
+	(void)out;
+	(void)size;
+}
+
+__attribute__((weak)) volatile uint32_t native_ram_block_ready = 0;
