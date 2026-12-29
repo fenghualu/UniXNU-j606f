@@ -149,6 +149,22 @@ jobs:
           done
           [ "$ok" = 1 ]
 
+      - name: prelink reference (Legacy display archive candidate)
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID || '00000001' }}
+        run: |
+          # The display archive builder checks the original prelinked
+          # IOMobileGraphicsFamily in the previous board kernel.macho. Build the
+          # kernel once with the bootstrap (empty) display archive and prelink
+          # it, so the package step below can build the real archive against the
+          # same original family.
+          python3 ../UniXNU/unixnu fetch -D .
+          python3 ../UniXNU/unixnu defconfig j606f_defconfig -D .
+          python3 ../UniXNU/unixnu build kernel -D .
+          python3 ../UniXNU/unixnu build prelink -D .
+          ls -la ../UniXNU/out/j606f/ipados-17.7.11-21H461/j606f/kernel/kernel.macho
+
       - name: package
         working-directory: device
         env:

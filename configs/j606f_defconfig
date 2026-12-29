@@ -28,5 +28,9 @@ CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 # No storage/display/input driver archives exist yet. UFS is disabled in the
 # shared SM6115 DTSI while the storage adapter is unimplemented.
 # CONFIG_XNU_NATIVE_UFS is not set
+# Board Legacy display on the UEFI GOP framebuffer (GopFramebuffer
+# NativeLegacyDisplay + package/J606fLegacyDisplayProbe.cpp, built by
+# scripts/build-j606f-legacy-display.py into build/native-legacy-display).
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 # Board read-only UFS/GCC/SMMU diagnostic probe (package/J606fUfsProbe.c).
 CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a -Wl,-force_load,{tree}/build/j606f-ufs-block/libJ606fUfsBlock.a"

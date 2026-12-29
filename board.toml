@@ -48,6 +48,9 @@ archives = [
   "component:AppleKeyStoreState",
   "build-j606f-ufs-probe.py",
   "build-j606f-ufs-block.py",
+  # Original IOMobileGraphicsFamily Legacy lifecycle on the UEFI GOP
+  # framebuffer with CPU presentation (NativeLegacyDisplay + board probe).
+  "build-j606f-legacy-display.py",
 ]
 
 [device_tree]
@@ -120,10 +123,24 @@ title = "UniXNU j606f"
 # Single ADT range for the hardware DTS: 6 GiB from 0x40000000 with the
 # 0x7c900000..0x80000000 hole included (see dts/j606f.dts).
 dram_size = "0x180000000"
+# Same 21H461 fixes as the SM6115 gta4l reference: four OS profile entries,
+# CoreServices save-failure branch, the 1200x2000 Standard / 900x1500 Zoomed
+# canvas table pair and the display-zoom height derivation for the 3:5 panel.
+text_fixups = [
+  "dyld_shared_cache_arm64.15,421e8bc,28ad1bb0008544f9,c0035fd6008544f9",
+  "dyld_shared_cache_arm64.13,1b05bec,44008052,24008052",
+  "dyld_shared_cache_arm64.13,1b05b08,44008052,24008052",
+  "BTAudioHALPlugin,38bec,ffc300d1f44f01a9,000080d2c0035fd6",
+  "dyld_shared_cache_arm64.03,f91bd4,970000b4,04000014",
+  "dyld_shared_cache_arm64.11,587944,560500000200000000040000,e80300000200000058020000",
+  "dyld_shared_cache_arm64.11,587954,000400000200000000030000,ee02000002000000c2010000",
+  "dyld_shared_cache_arm64.17,2b5fc7c,2800791e,f1eeff17",
+  "dyld_shared_cache_arm64.17,2b5b840,00000000000000000000000000000000,aa008052287d0a1b6a0080520809ca1a",
+  "dyld_shared_cache_arm64.17,2b5b850,00000000,0c110014",
+]
 # Bring-up command line: kernel diagnostics plus the SM6115 CPU set proven by
 # the gta4l reference port (EL1 virtual timer PPI 3 = INTID 19; secondary CPUs
-# opt-in through sheng-smp; IPIs via software-pended SPIs). Display/touch/
-# storage/power/audio/Wi-Fi switches are added once implemented.
+# opt-in through sheng-smp; IPIs via software-pended SPIs).
 kernel_args = [
   "-v",
   "serial=3",
@@ -137,6 +154,23 @@ kernel_args = [
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
   "j606f-skip-rootauth=1",
+  # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
+  # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
+  # hand-off and no panel timing are enabled.
+  "offline-mobile-graphics-load=1",
+  "offline-legacy-register=1",
+  "offline-legacy-phase=4",
+  "offline-legacy-gop=1",
+  "offline-legacy-unit-scale=1",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "sheng-vsync=60",
+  "sheng-vsync-fixed=1",
+  # Key-store stand-in switches (weak stub until the key-store probe is linked).
+  "aks=1",
+  "offline-key-events=1",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,
