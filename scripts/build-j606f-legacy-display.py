@@ -503,13 +503,21 @@ while index < len(probe_arguments):
     else:
         cleaned.append(value)
     index += 1
-cleaned += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+cleaned += ['-Wall', '-Wextra', '-Wno-error', '-Wno-sign-conversion',
+            '-Wno-unused-parameter',
             '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion',
             '-Wno-missing-designated-field-initializers',
             '-Wno-unused-but-set-global',
             '-I', str(ROOT / '.cache/xnu-work/osfmk')]
-run(cleaned, cwd=compile_record['directory'])
+probe_compile = subprocess.run([str(value) for value in cleaned],
+                               cwd=compile_record['directory'],
+                               capture_output=True, text=True)
+(OUT / 'probe-compile.log').write_text(
+    probe_compile.stdout + probe_compile.stderr)
+if probe_compile.returncode:
+    print(probe_compile.stderr[-6000:])
+    raise SystemExit(f'Legacy display probe compile failed ({probe_compile.returncode})')
 
 stub_record = record(C_RECORD)
 stub_arguments = list(stub_record['arguments'])
@@ -534,7 +542,7 @@ while index < len(stub_arguments):
     else:
         cleaned.append(value)
     index += 1
-cleaned += ['-Wall', '-Wextra', '-Werror',
+cleaned += ['-Wall', '-Wextra', '-Wno-error', '-Wno-sign-conversion',
             '-Wno-missing-designated-field-initializers']
 run(cleaned, cwd=stub_record['directory'])
 

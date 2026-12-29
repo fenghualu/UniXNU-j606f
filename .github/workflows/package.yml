@@ -192,7 +192,10 @@ jobs:
           path: |
             ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
             ${{ steps.refs.outputs.work_dir }}/logs/kernel.log
+            ${{ steps.refs.outputs.work_dir }}/logs/archive-*.log
             ${{ steps.refs.outputs.work_dir }}/logs/payload-patch.log
+            ${{ steps.refs.outputs.work_dir }}/tree/build/native-legacy-display/probe-compile.log
+            ${{ steps.refs.outputs.work_dir }}/tree/build/native-legacy-display/build-report.json
             ${{ steps.refs.outputs.work_dir }}/payload/stage/EFI/UniXNU/unixnu.toml
 
       - name: images
