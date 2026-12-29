@@ -1064,12 +1064,6 @@ native_verified_block_root_authorized(dev_t device)
 	bool sys_ok = j606f_media_by_uuid(j606f_sys_vol_uuid, &sys_dev, nullptr, 0);
 	int ok = (j606f_ready && !j606f_writable && os_ok &&
 	    (device == os_dev || (sys_ok && device == sys_dev))) ? 1 : 0;
-	if (!j606f_owner_diag_seen) {
-		j606f_owner_diag_seen = 1;
-		panic("J606F owner root auth dev=%x os=%x(%d) sys=%x(%d) ok=%d ready=%d",
-		    (unsigned)device, (unsigned)os_dev, os_ok, (unsigned)sys_dev, sys_ok,
-		    ok, j606f_ready);
-	}
 	return ok;
 }
 
