@@ -16,6 +16,11 @@ CONFIG_XNU_NATIVE_AES=y
 CONFIG_XNU_TRUST_CACHE_RUNTIME=y
 CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
+# Compose the original 21H461 SystemOS cryptex (dyld shared cache) over
+# the mounted OS root with a native union mount.
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 # No storage/display/input driver archives exist yet. UFS is disabled in the
 # shared SM6115 DTSI while the storage adapter is unimplemented.
 # CONFIG_XNU_NATIVE_UFS is not set

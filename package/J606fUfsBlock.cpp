@@ -29,6 +29,9 @@
 #include <IOKit/storage/IOStorageDeviceCharacteristics.h>
 #include <IOKit/storage/IOStorageProtocolCharacteristics.h>
 #include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSNumber.h>
+#include <IOKit/IOBSD.h>
+#include <sys/types.h>
 #include <kern/thread.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSString.h>
@@ -999,4 +1002,86 @@ IOReturn J606fUfsBlock::doGetProvisionStatus(UInt64 block, UInt64 nblks,
 {
 	(void)block; (void)nblks; (void)extentsCount; (void)extents; (void)options;
 	return kIOReturnUnsupported;
+}
+
+// Owner SystemOS composition (offline-owner-systemos-mount.patch): the iPadOS
+// dyld shared cache lives in the SystemOS cryptex. Resolve the OS and SystemOS
+// APFS volume IOMedia BSD device nodes and authorize only our own read-only UFS
+// windows. Both UUIDs are the pinned 21H461 IPSW volume UUIDs.
+extern "C" {
+static const char j606f_os_vol_uuid[] = "04769D26-2CA0-4825-B443-E2E5F88300F2";
+static const char j606f_sys_vol_uuid[] = "8846FE78-2910-4297-AF97-D59BB6F8FC16";
+
+static bool
+j606f_media_by_uuid(const char *uuid, dev_t *out_dev, char *out_path, size_t out_size)
+{
+	if (!uuid || strlen(uuid) != 36) {
+		return false;
+	}
+	OSDictionary *matching = IOService::serviceMatching("IOMedia");
+	OSDictionary *properties = OSDictionary::withCapacity(1);
+	OSString *wanted = OSString::withCString(uuid);
+	bool found = false;
+	if (matching && properties && wanted &&
+	    properties->setObject("UUID", wanted) &&
+	    matching->setObject("IOPropertyMatch", properties)) {
+		OSIterator *iterator = IOService::getMatchingServices(matching);
+		if (iterator) {
+			while (IOService *media = OSDynamicCast(IOService, iterator->getNextObject())) {
+				OSString *name = OSDynamicCast(OSString, media->getProperty(kIOBSDNameKey));
+				OSNumber *majorNumber = OSDynamicCast(OSNumber, media->getProperty(kIOBSDMajorKey));
+				OSNumber *minorNumber = OSDynamicCast(OSNumber, media->getProperty(kIOBSDMinorKey));
+				if (name && majorNumber && minorNumber && name->getLength() &&
+				    (!out_path || name->getLength() < out_size - 6) &&
+				    majorNumber->unsigned32BitValue() <= 255U &&
+				    minorNumber->unsigned32BitValue() <= 0xFFFFFFU) {
+					if (out_dev) {
+						*out_dev = makedev(majorNumber->unsigned32BitValue(),
+						    minorNumber->unsigned32BitValue());
+					}
+					if (out_path) {
+						snprintf(out_path, out_size, "/dev/%s", name->getCStringNoCopy());
+					}
+					found = true;
+					break;
+				}
+			}
+			iterator->release();
+		}
+	}
+	OSSafeReleaseNULL(wanted);
+	OSSafeReleaseNULL(properties);
+	OSSafeReleaseNULL(matching);
+	return found;
+}
+
+int
+native_verified_block_root_authorized(dev_t device)
+{
+	if (!j606f_ready || j606f_writable) {
+		return 0;
+	}
+	dev_t os_dev = NODEV, sys_dev = NODEV;
+	if (!j606f_media_by_uuid(j606f_os_vol_uuid, &os_dev, nullptr, 0)) {
+		return 0;
+	}
+	(void)j606f_media_by_uuid(j606f_sys_vol_uuid, &sys_dev, nullptr, 0);
+	return (device == os_dev || (sys_dev != NODEV && device == sys_dev)) ? 1 : 0;
+}
+
+int
+native_verified_block_volume_device(const char *uuid, dev_t *device,
+    char *path, size_t size)
+{
+	if (!j606f_ready || !uuid || !device || !path || size < 8) {
+		return 0;
+	}
+	if (strcmp(uuid, j606f_sys_vol_uuid) && strcmp(uuid, j606f_os_vol_uuid)) {
+		return 0;
+	}
+	if (!j606f_media_by_uuid(uuid, device, path, size)) {
+		return 0;
+	}
+	return native_verified_block_root_authorized(*device);
+}
 }
