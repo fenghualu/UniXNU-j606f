@@ -137,6 +137,7 @@ kernel_args = [
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
   "j606f-skip-rootauth=1",
+  "j606f-sysos-watch=1",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,

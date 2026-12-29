@@ -76,6 +76,7 @@ static bool j606f_ready;
 static bool j606f_writable;
 static uint32_t j606f_read_errors;
 static uint32_t j606f_write_errors;
+static volatile uint64_t j606f_io_calls;
 
 static inline uint32_t
 j606f_rd32(uintptr_t base, uint32_t off)
@@ -556,6 +557,26 @@ public:
 
 OSDefineMetaClassAndStructors(J606fUfsBlock, IOBlockStorageDevice)
 
+extern "C" {
+extern volatile int native_owner_cache_stage;
+extern volatile int native_owner_cache_mount_status;
+extern volatile int native_owner_cache_status;
+extern volatile int native_owner_cache_authorized;
+extern volatile int native_owner_cache_native_union;
+}
+
+static void
+j606f_watch_thread(void *, wait_result_t)
+{
+	IOSleep(25000);
+	panic("J606F sysos watch stage=%d mount=%d status=%d auth=%d union=%d "
+	    "calls=%llu rerr=%u werr=%u",
+	    native_owner_cache_stage, native_owner_cache_mount_status,
+	    native_owner_cache_status, native_owner_cache_authorized,
+	    native_owner_cache_native_union,
+	    (unsigned long long)j606f_io_calls, j606f_read_errors, j606f_write_errors);
+}
+
 // Publish SystemOS first, then OS, waiting for each APFS volume's IOMedia UUID
 // before exposing the next window (same ordering as the gta4l/ShengUfs root
 // publisher). UUIDs are the signed APFS volume UUIDs of the pinned 21H461
@@ -739,6 +760,14 @@ J606fUfsBlock::start(IOService *provider)
 		j606f_root_service = this;
 		retain();
 		thread_t thread = nullptr;
+		int sysos_watch = 0;
+		PE_parse_boot_argn("j606f-sysos-watch", &sysos_watch, sizeof(sysos_watch));
+		if (sysos_watch == 1) {
+			thread_t wt = nullptr;
+			if (kernel_thread_start(j606f_watch_thread, nullptr, &wt) == KERN_SUCCESS) {
+				thread_deallocate(wt);
+			}
+		}
 		if (kernel_thread_start(j606f_publish_thread, nullptr, &thread) != KERN_SUCCESS) {
 			release();
 			j606f_root_service = nullptr;
@@ -827,6 +856,7 @@ J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	IOReturn status = kIOReturnSuccess;
 	UInt64 done = 0;
 	IOLockLock(j606f_gate);
+	j606f_io_calls++;
 	if (!f512Emulation) {
 		UInt64 abs = fBaseLba + block;
 		while (done < nblks && status == kIOReturnSuccess) {
