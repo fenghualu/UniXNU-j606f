@@ -1,0 +1,79 @@
+name: data-seed
+
+# Build the first-install APFS Data seed for the payload on a macOS runner.
+# The seed holds the iPadOS 17.7.11 (21H461) OS volume's initial /private/var
+# tree, packed with DarwinBoot's DBRDISK1 writer so only nonzero pages travel.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: fenghualu/UniXNU
+          path: UniXNU
+      - name: fetch DarwinBoot submodule
+        run: |
+          set -euo pipefail
+          git -C UniXNU submodule update --init --depth 1 drivers/DarwinBoot
+      - name: fetch OS disk image from the pinned IPSW
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 ../UniXNU/unixnu ipsw fetch OS -D . | tee /tmp/os-fetch.txt
+          OS_IMAGE=$(tail -n 1 /tmp/os-fetch.txt)
+          test -f "$OS_IMAGE"
+          echo "OS_IMAGE=$OS_IMAGE" >> "$GITHUB_ENV"
+          ls -lh "$OS_IMAGE"
+      - name: mount OS and build the packed Data seed
+        working-directory: device
+        run: |
+          set -euo pipefail
+          MOUNT="$RUNNER_TEMP/os-mount"
+          mkdir -p "$MOUNT"
+          hdiutil attach -readonly -nobrowse -owners off -mountpoint "$MOUNT" "$OS_IMAGE"
+          cleanup() { hdiutil detach "$MOUNT" -force || true; }
+          trap cleanup EXIT
+          sudo python3 ../UniXNU/scripts/make-data-seed.py "$MOUNT" \
+            "$RUNNER_TEMP/j606f-data-seed.dbr" --gib 3 --build 21H461 --skip-setup
+          hdiutil detach "$MOUNT"
+          trap - EXIT
+          ls -lh "$RUNNER_TEMP/j606f-data-seed.dbr"
+      - name: report volume UUID and hashes
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('../UniXNU/scripts').resolve()))
+          from unixnu import runtime
+          seed = Path(os.environ['RUNNER_TEMP']) / 'j606f-data-seed.dbr'
+          report = {
+              'volume_uuid': runtime.seed_uuid(Path('../UniXNU').resolve(), seed),
+              'bytes': seed.stat().st_size,
+              'sha256': hashlib.sha256(seed.read_bytes()).hexdigest(),
+              'gib': 3,
+              'build': '21H461',
+          }
+          seed.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j606f-data-seed
+          path: |
+            ${{ runner.temp }}/j606f-data-seed.dbr
+            ${{ runner.temp }}/j606f-data-seed.json
+          if-no-files-found: error
+          retention-days: 14
