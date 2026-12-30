@@ -94,47 +94,59 @@ def record(path):
     return json.loads(Path(path).read_text().strip().rstrip(','))
 
 
-def bootstrap(reason):
-    """First-pass archive: link only the two entry symbols the offline-legacy
-    kernel hooks reference, so the pass-1 kernel can be prelinked. The pass-2
-    build replaces this with the real NativeLegacyDisplay archive."""
-    stub_src = OUT / 'BootstrapDisplayStub.c'
-    stub_obj = OUT / 'BootstrapDisplayStub.o'
-    stub_src.write_text(
-        '/* Bootstrap only: the next kernel build links the real Legacy display archive. */\n'
-        'void native_legacy_display_probe(void) {}\n'
-        'void native_legacy_display_late_probe(void) {}\n')
-    compiled = False
+def bootstrap_compile(source, output):
     for rec_path in (C_RECORD, PROBE_RECORD):
         if not rec_path.is_file():
             continue
         try:
             rec = record(rec_path)
             arguments = list(rec['arguments'])
-            arguments[arguments.index(rec['file'])] = str(stub_src)
-            arguments[arguments.index('-o') + 1] = str(stub_obj)
-            arguments += ['-Wno-missing-include-dirs', '-Wno-unused-parameter']
+            arguments[arguments.index(rec['file'])] = str(source)
+            arguments[arguments.index('-o') + 1] = str(output)
+            arguments += ['-Wno-missing-include-dirs', '-Wno-unused-parameter',
+                          '-Wno-error', '-Wno-sign-conversion']
             run(arguments, cwd=rec['directory'])
-            compiled = stub_obj.is_file()
-            if compiled:
-                break
+            if output.is_file():
+                return True
         except Exception:
-            compiled = False
+            pass
+    return False
+
+
+def bootstrap(reason):
+    """First-pass archive: link the two display entry symbols and the board
+    weak stubs the forced-in RamBlock archive references, so the pass-1 kernel
+    can be prelinked. The pass-2 build replaces this with the real
+    NativeLegacyDisplay archive."""
+    stub_src = OUT / 'BootstrapDisplayStub.c'
+    stub_obj = OUT / 'BootstrapDisplayStub.o'
+    stub_src.write_text(
+        '/* Bootstrap only: the next kernel build links the real Legacy display archive. */\n'
+        'void native_legacy_display_probe(void) {}\n'
+        'void native_legacy_display_late_probe(void) {}\n')
+    objects = []
+    if bootstrap_compile(stub_src, stub_obj):
+        objects.append(stub_obj)
+    board_stubs = ROOT / TREE_STUBS
+    board_stub_obj = OUT / 'J606fLegacyDisplayStubs.o'
+    if board_stubs.is_file():
+        board_stub_obj.unlink(missing_ok=True)
+        if bootstrap_compile(board_stubs, board_stub_obj):
+            objects.append(board_stub_obj)
     ARCHIVE.unlink(missing_ok=True)
-    if compiled:
-        run([tool('ar'), 'rcs', str(ARCHIVE), str(stub_obj)],
+    if objects:
+        run([tool('ar'), 'rcs', str(ARCHIVE), *[str(path) for path in objects]],
             env=dict(os.environ, ZERO_AR_DATE='1'))
-        objects = ['BootstrapDisplayStub.o']
     else:
         run([tool('ar'), 'rcs', ARCHIVE])
-        objects = []
     digest = sha256(ARCHIVE)
     report = {
         'schema_version': 1,
         'mode': 'bootstrap stub; the display archive needs a previous board '
                 'kernel (pre-pass) and its original-family prelink report',
         'reason': reason,
-        'archive': {'path': str(ARCHIVE), 'sha256': digest, 'objects': objects},
+        'archive': {'path': str(ARCHIVE), 'sha256': digest,
+                    'objects': [path.name for path in objects]},
         'archive_sha256': digest,
         'runtime_observation_qualified': False,
         'original_instructions_modified': False,
