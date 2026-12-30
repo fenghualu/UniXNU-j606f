@@ -1,0 +1,56 @@
+name: fetch-launchd
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: fenghualu/UniXNU
+          path: UniXNU
+      - name: fetch sources and OS image
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 ../UniXNU/unixnu fetch -D .
+          python3 ../UniXNU/unixnu ipsw fetch OS -D . | tee /tmp/os-fetch.txt
+          OS_IMAGE=$(tail -n 1 /tmp/os-fetch.txt)
+          test -f "$OS_IMAGE"
+          echo "OS_IMAGE=$OS_IMAGE" >> "$GITHUB_ENV"
+      - name: extract launchd from the OS volume
+        working-directory: device
+        run: |
+          set -euo pipefail
+          MOUNT="$RUNNER_TEMP/os-mount"
+          mkdir -p "$MOUNT" "$RUNNER_TEMP/out"
+          hdiutil attach -readonly -nobrowse -owners off -mountpoint "$MOUNT" "$OS_IMAGE"
+          cleanup() { hdiutil detach "$MOUNT" -force || true; }
+          trap cleanup EXIT
+          file "$MOUNT/sbin/launchd" "$MOUNT/usr/lib/dyld"
+          ls -l "$MOUNT/sbin/launchd" "$MOUNT/usr/lib/dyld"
+          shasum -a 256 "$MOUNT/sbin/launchd" "$MOUNT/usr/lib/dyld"
+          otool -hv "$MOUNT/sbin/launchd" | tee "$RUNNER_TEMP/out/launchd-header.txt"
+          otool -l "$MOUNT/sbin/launchd" > "$RUNNER_TEMP/out/launchd-load-commands.txt"
+          cp "$MOUNT/sbin/launchd" "$RUNNER_TEMP/out/launchd"
+          shasum -a 256 "$RUNNER_TEMP/out/launchd"
+          hdiutil detach "$MOUNT"
+          trap - EXIT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j606f-launchd
+          path: |
+            ${{ runner.temp }}/out/launchd
+            ${{ runner.temp }}/out/launchd-header.txt
+            ${{ runner.temp }}/out/launchd-load-commands.txt
+          if-no-files-found: error
+          retention-days: 7
