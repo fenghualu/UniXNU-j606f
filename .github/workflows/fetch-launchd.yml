@@ -42,6 +42,7 @@ jobs:
           otool -hv "$MOUNT/sbin/launchd" | tee "$RUNNER_TEMP/out/launchd-header.txt"
           otool -l "$MOUNT/sbin/launchd" > "$RUNNER_TEMP/out/launchd-load-commands.txt"
           cp "$MOUNT/sbin/launchd" "$RUNNER_TEMP/out/launchd"
+          cp "$MOUNT/usr/lib/dyld" "$RUNNER_TEMP/out/dyld"
           shasum -a 256 "$RUNNER_TEMP/out/launchd"
           hdiutil detach "$MOUNT"
           trap - EXIT
@@ -52,5 +53,6 @@ jobs:
             ${{ runner.temp }}/out/launchd
             ${{ runner.temp }}/out/launchd-header.txt
             ${{ runner.temp }}/out/launchd-load-commands.txt
+            ${{ runner.temp }}/out/dyld
           if-no-files-found: error
           retention-days: 7
