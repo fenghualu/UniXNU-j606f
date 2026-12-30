@@ -18,6 +18,7 @@
 #include <kern/task.h>
 #include <kern/thread.h>
 #include <sys/proc.h>
+#include <sys/proc_internal.h>
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
@@ -876,6 +877,9 @@ extern volatile uint32_t native_aks_opens,native_aks_calls,native_aks_errors;
 extern "C" proc_t proc_find(int);
 extern "C" int proc_rele(proc_t);
 extern volatile uint64_t native_ram_block_reads,native_ram_block_writes,native_ram_block_failures;
+extern volatile uint64_t native_ram_block_read_bytes,native_ram_block_write_bytes;
+extern volatile uint64_t native_ram_block_lock_wait_ns,native_ram_block_gate_handoffs;
+extern volatile uint32_t native_ram_block_writer_queue_max;
 static int j606f_proc_summary(char *out,size_t cap) {
     int count=0;size_t at=0;
     if(!cap)return 0;
@@ -900,9 +904,16 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     IOSleep((unsigned)seconds*1000U);
     static char procs[512];
     int nproc=j606f_proc_summary(procs,sizeof procs);
+    proc_t lp=proc_find(1);
+    unsigned lstat=lp?(unsigned char)lp->p_stat:0;
+    unsigned lflag=lp?lp->p_flag:0;
+    unsigned llflag=lp?lp->p_lflag:0;
+    int lchildren=lp?lp->p_childrencnt:-1;
+    if(lp)proc_rele(lp);
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
-          "rb=%llu/%llu/%llu nproc=%d procs=%s",
+          "rb=%llu/%llu/%llu bytes=%llu/%llu lw=%llu h=%llu wq=%u l1=%u/%x/%x/%d\n"
+          "nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
         &native_ram_block_ready?native_ram_block_ready:0,
@@ -913,7 +924,11 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         (unsigned long long)native_legacy_first_swap_us,(unsigned long long)native_legacy_first_retire_us,
         native_legacy_transfer_calls,native_legacy_pm_stage,
         (unsigned long long)native_ram_block_reads,(unsigned long long)native_ram_block_writes,
-        (unsigned long long)native_ram_block_failures,nproc,procs);
+        (unsigned long long)native_ram_block_failures,
+        (unsigned long long)native_ram_block_read_bytes,(unsigned long long)native_ram_block_write_bytes,
+        (unsigned long long)native_ram_block_lock_wait_ns,
+        (unsigned long long)native_ram_block_gate_handoffs,
+        native_ram_block_writer_queue_max,lstat,lflag,llflag,lchildren,nproc,procs);
 }
 static bool watchStarted;
 void native_legacy_display_late_probe(void) {
