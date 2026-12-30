@@ -1,7 +1,7 @@
 {
-  "volume_uuid": "0C862CB0-BB3E-455C-9B23-7AA6E30B60AC",
-  "bytes": 1073280,
-  "sha256": "051d98598bfc8b1c053b971a9324ef6bfdb5929d940491216ea9b7971106587a",
-  "gib": 3,
+  "volume_uuid": "DD75A141-72E1-4254-8995-1AB930322EB4",
+  "bytes": 1040464,
+  "sha256": "b6a074131891d945751310c8a6833e645289cc0d1f41df34d4af2e1e6fe06df6",
+  "mib": 128,
   "build": "21H461"
 }

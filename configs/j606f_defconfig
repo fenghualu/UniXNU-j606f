@@ -26,12 +26,12 @@ CONFIG_XNU_OWNER_CACHE_MOUNT=y
 CONFIG_XNU_OWNER_CACHE_STARTUP=y
 CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 # Owner boot-manifest publication and writable scratch Data on /private/var
-# from the packed 3 GiB APFS Data seed (payload/j606f-data-seed.dbr, volume UUID
-# 0C862CB0-BB3E-455C-9B23-7AA6E30B60AC). NativeRamBlock expands the DBRDISK1
-# extents and serves both the seed identity and the APFS Data volume.
+# from the packed 128 MiB APFS Data seed (payload/j606f-data-seed.dbr, volume UUID
+# DD75A141-72E1-4254-8995-1AB930322EB4). NativeRamBlock expands the DBRDISK1
+# extents and serves the volatile sparse Data disk without a persistent store.
 CONFIG_XNU_OWNER_BOOT_MANIFEST=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
-CONFIG_XNU_OWNER_DATA_VOLUME_UUID="0C862CB0-BB3E-455C-9B23-7AA6E30B60AC"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="DD75A141-72E1-4254-8995-1AB930322EB4"
 CONFIG_XNU_NATIVE_RAM_BLOCK=y
 # No storage/display/input driver archives exist yet. UFS is disabled in the
 # shared SM6115 DTSI while the storage adapter is unimplemented.
