@@ -875,29 +875,34 @@ extern volatile int native_keyevents_status;
 extern volatile uint32_t native_aks_opens,native_aks_calls,native_aks_errors;
 extern "C" proc_t proc_find(int);
 extern "C" int proc_rele(proc_t);
-static void j606f_proc_summary(char *out,size_t cap) {
-    size_t at=0;
-    if(!cap)return;
+extern volatile uint64_t native_ram_block_reads,native_ram_block_writes,native_ram_block_failures;
+static int j606f_proc_summary(char *out,size_t cap) {
+    int count=0;size_t at=0;
+    if(!cap)return 0;
     out[0]=0;
-    for(int pid=1;pid<=80&&at+1<cap;pid++) {
+    for(int pid=1;pid<=512;pid++) {
         proc_t p=proc_find(pid);
         if(!p)continue;
-        const char *name=proc_best_name(p);
-        int n=snprintf(out+at,cap-at,"%d:%s ",pid,name?name:"?");
+        count++;
+        if(at+1<cap) {
+            const char *name=proc_best_name(p);
+            int n=snprintf(out+at,cap-at,"%d:%s ",pid,name?name:"?");
+            if(n<0||(size_t)n>=cap-at)out[cap-1]=0;
+            else at+=(size_t)n;
+        }
         proc_rele(p);
-        if(n<0||(size_t)n>=cap-at)break;
-        at+=(size_t)n;
     }
+    return count;
 }
 static void j606f_state_watch_thread(void *,wait_result_t) {
     int seconds=0;
     if(!PE_parse_boot_argn("j606f-state-watch",&seconds,sizeof(seconds))||seconds<=0)return;
     IOSleep((unsigned)seconds*1000U);
-    char procs[192];
-    j606f_proc_summary(procs,sizeof procs);
+    static char procs[512];
+    int nproc=j606f_proc_summary(procs,sizeof procs);
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
-          "procs=%s",
+          "rb=%llu/%llu/%llu nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
         &native_ram_block_ready?native_ram_block_ready:0,
@@ -906,7 +911,9 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         native_legacy_surface_wait_ms,native_legacy_probe_match,native_legacy_start_result,
         native_legacy_client_calls,native_legacy_client_pid,native_legacy_client_status,
         (unsigned long long)native_legacy_first_swap_us,(unsigned long long)native_legacy_first_retire_us,
-        native_legacy_transfer_calls,native_legacy_pm_stage,procs);
+        native_legacy_transfer_calls,native_legacy_pm_stage,
+        (unsigned long long)native_ram_block_reads,(unsigned long long)native_ram_block_writes,
+        (unsigned long long)native_ram_block_failures,nproc,procs);
 }
 static bool watchStarted;
 void native_legacy_display_late_probe(void) {
