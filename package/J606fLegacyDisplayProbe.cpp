@@ -882,6 +882,8 @@ extern volatile uint64_t native_ram_block_read_bytes,native_ram_block_write_byte
 extern volatile uint64_t native_ram_block_lock_wait_ns,native_ram_block_gate_handoffs;
 extern volatile uint32_t native_ram_block_writer_queue_max;
 extern "C" thread_t proc_thread_c(proc_t) __asm__("_proc_thread");
+extern "C" void proc_lock_c(proc_t) __asm__("_proc_lock");
+extern "C" void proc_unlock_c(proc_t) __asm__("_proc_unlock");
 static int j606f_proc_summary(char *out,size_t cap) {
     int count=0;size_t at=0;
     if(!cap)return 0;
@@ -911,9 +913,9 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     unsigned lflag=lp?lp->p_flag:0;
     unsigned llflag=lp?lp->p_lflag:0;
     int lchildren=lp?lp->p_childrencnt:-1;
-    if(lp)proc_lock(lp);
+    if(lp)proc_lock_c(lp);
     thread_t lt=lp?proc_thread_c(lp):nullptr;
-    if(lp)proc_unlock(lp);
+    if(lp)proc_unlock_c(lp);
     uint64_t upc=0,ulr=0,usp=0,ux0=0;
     arm_thread_state64_t ust={};
     mach_msg_type_number_t ucnt=ARM_THREAD_STATE64_COUNT;
