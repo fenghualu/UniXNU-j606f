@@ -81,3 +81,62 @@ gta4l_s5z26_probe_line(char *out, size_t size)
 }
 
 __attribute__((weak)) volatile uint32_t native_ram_block_ready = 0;
+
+/* j606f bring-up: no persistent UFS store backend yet. NativeRamBlock
+ * weak-imports these hooks; zero mode keeps the Data disk volatile while its
+ * 128 MiB seed stays on the RAM-backed sparse path. */
+__attribute__((weak)) unsigned
+native_ufs_store_mode(void)
+{
+	return 0;
+}
+
+__attribute__((weak)) int
+native_ufs_store_open(uint64_t block, uint64_t *first, const char **why)
+{
+	(void)block;
+	(void)first;
+	(void)why;
+	return 0;
+}
+
+__attribute__((weak)) int
+native_ufs_store_read(uint64_t block, uint32_t count, void *dst)
+{
+	(void)block;
+	(void)count;
+	(void)dst;
+	return 0;
+}
+
+__attribute__((weak)) int
+native_ufs_store_write(uint64_t block, uint32_t count, const void *src)
+{
+	(void)block;
+	(void)count;
+	(void)src;
+	return 0;
+}
+
+__attribute__((weak)) int
+native_ufs_store_write_sector(uint64_t block, uint32_t sector, const void *src)
+{
+	(void)block;
+	(void)sector;
+	(void)src;
+	return 0;
+}
+
+__attribute__((weak)) int
+native_ufs_store_sync(void)
+{
+	return 0;
+}
+
+__attribute__((weak)) unsigned
+native_ufs_store_gpt_check(void)
+{
+	return 0xff;
+}
+
+__attribute__((weak)) volatile uint32_t gta4l_store_cut_mode = 0;

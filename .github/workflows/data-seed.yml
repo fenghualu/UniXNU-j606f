@@ -49,8 +49,9 @@ jobs:
           hdiutil attach -readonly -nobrowse -owners off -mountpoint "$MOUNT" "$OS_IMAGE"
           cleanup() { hdiutil detach "$MOUNT" -force || true; }
           trap cleanup EXIT
-          sudo python3 ../UniXNU/scripts/make-data-seed.py "$MOUNT" \
-            "$RUNNER_TEMP/j606f-data-seed.dbr" --gib 3 --build 21H461 --skip-setup
+          sudo python3 scripts/make-j606f-data-seed.py "$MOUNT" \
+            "$RUNNER_TEMP/j606f-data-seed.dbr" --unixnu ../UniXNU \
+            --mib 128 --build 21H461 --skip-setup
           hdiutil detach "$MOUNT"
           trap - EXIT
           ls -lh "$RUNNER_TEMP/j606f-data-seed.dbr"
@@ -68,7 +69,7 @@ jobs:
               'volume_uuid': runtime.seed_uuid(Path('../UniXNU').resolve(), seed),
               'bytes': seed.stat().st_size,
               'sha256': hashlib.sha256(seed.read_bytes()).hexdigest(),
-              'gib': 3,
+              'mib': 128,
               'build': '21H461',
           }
           seed.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
