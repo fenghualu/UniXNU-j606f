@@ -870,15 +870,19 @@ extern volatile int native_owner_boot_manifest_status;
 extern volatile int native_owner_data_status;
 extern volatile int native_owner_data_stage;
 extern volatile int native_owner_data_readonly;
+extern volatile uint32_t native_keyevents_stage;
+extern volatile int native_keyevents_status;
+extern volatile uint32_t native_aks_opens,native_aks_calls,native_aks_errors;
 static void j606f_state_watch_thread(void *,wait_result_t) {
     int seconds=0;
     if(!PE_parse_boot_argn("j606f-state-watch",&seconds,sizeof(seconds))||seconds<=0)return;
     IOSleep((unsigned)seconds*1000U);
-    panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u\n"
+    panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
         &native_ram_block_ready?native_ram_block_ready:0,
+        native_keyevents_stage,native_keyevents_status,native_aks_opens,native_aks_calls,native_aks_errors,
         native_legacy_stage,native_legacy_surface_status,native_legacy_surface_found,
         native_legacy_surface_wait_ms,native_legacy_probe_match,native_legacy_start_result,
         native_legacy_client_calls,native_legacy_client_pid,native_legacy_client_status,

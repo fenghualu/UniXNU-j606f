@@ -41,4 +41,4 @@ CONFIG_XNU_NATIVE_RAM_BLOCK=y
 # scripts/build-j606f-legacy-display.py into build/native-legacy-display).
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 # Board read-only UFS/GCC/SMMU diagnostic probe (package/J606fUfsProbe.c).
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/ram-block/libRamBlock.a -Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a -Wl,-force_load,{tree}/build/j606f-ufs-block/libJ606fUfsBlock.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/ram-block/libRamBlock.a -Wl,-force_load,{tree}/build/j606f-key-store/libJ606fKeyStore.a -Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a -Wl,-force_load,{tree}/build/j606f-ufs-block/libJ606fUfsBlock.a"

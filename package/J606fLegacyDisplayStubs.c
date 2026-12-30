@@ -40,14 +40,6 @@ boot_progress_pulse_anchor(uintptr_t base, uint64_t bytes, unsigned width,
 	return 0;
 }
 
-/* j606f bring-up: no key-store probe archive is linked yet. The display probe
- * calls this once before class registration; a real key-store probe linked
- * later overrides this weak definition. */
-__attribute__((weak)) void
-native_keyevents_probe(void)
-{
-}
-
 /* j606f bring-up: no DSI backlight service yet, so panel power requests from
  * the framebuffer stay no-ops (the ABL/UEFI leaves the panel lit). */
 __attribute__((weak)) int

@@ -45,6 +45,9 @@ archives = [
   "component:RamBlock",
   "build-mockfs-fixture.py",
   "build-libpthread-kernel.py",
+  # Ephemeral-only AppleKeyStoreState behind the board gate (offline key
+  # events + state answers; inert unless offline-key-events=1 aks=1).
+  "build-j606f-key-store.py",
   "component:AppleKeyStoreState",
   "build-j606f-ufs-probe.py",
   "build-j606f-ufs-block.py",
@@ -171,9 +174,9 @@ kernel_args = [
   # Key-store stand-in switches (weak stub until the key-store probe is linked).
   "aks=1",
   "offline-key-events=1",
-  # Temporary display/Data bring-up diagnostic: panic after 90 s with the
-  # owner Data/SystemOS, NativeRamBlock and Legacy display probe state.
-  "j606f-state-watch=90",
+  # Temporary display/Data bring-up diagnostic: panic after 240 s with the
+  # owner Data/SystemOS, NativeRamBlock, key-store and Legacy display state.
+  "j606f-state-watch=240",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,
