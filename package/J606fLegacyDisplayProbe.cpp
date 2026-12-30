@@ -17,6 +17,7 @@
 #include <libkern/c++/OSData.h>
 #include <kern/task.h>
 #include <kern/thread.h>
+#include <mach/arm/thread_status.h>
 #include <sys/proc.h>
 #include <sys/proc_internal.h>
 #include <pexpert/pexpert.h>
@@ -909,10 +910,21 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     unsigned lflag=lp?lp->p_flag:0;
     unsigned llflag=lp?lp->p_lflag:0;
     int lchildren=lp?lp->p_childrencnt:-1;
+    thread_t lt=lp?proc_thread(lp):nullptr;
+    int lthstate=lt?lt->state:-1;
+    uint64_t lthwait=lt?(uint64_t)lt->wait_event:0;
+    uint64_t lthcont=lt?(uint64_t)(uintptr_t)lt->continuation:0;
+    uint64_t upc=0,ulr=0,usp=0,ux0=0;
+    arm_thread_state64_t ust={};
+    mach_msg_type_number_t ucnt=ARM_THREAD_STATE64_COUNT;
+    if(lt&&thread_getstatus(lt,ARM_THREAD_STATE64,(thread_state_t)&ust,&ucnt)==KERN_SUCCESS) {
+        upc=ust.__pc;ulr=ust.__lr;usp=ust.__sp;ux0=ust.__x[0];
+    }
     if(lp)proc_rele(lp);
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
           "rb=%llu/%llu/%llu bytes=%llu/%llu lw=%llu h=%llu wq=%u l1=%u/%x/%x/%d\n"
+          "th=%x/%llx/%llx pc=%llx lr=%llx sp=%llx x0=%llx\n"
           "nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
@@ -928,7 +940,10 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         (unsigned long long)native_ram_block_read_bytes,(unsigned long long)native_ram_block_write_bytes,
         (unsigned long long)native_ram_block_lock_wait_ns,
         (unsigned long long)native_ram_block_gate_handoffs,
-        native_ram_block_writer_queue_max,lstat,lflag,llflag,lchildren,nproc,procs);
+        native_ram_block_writer_queue_max,lstat,lflag,llflag,lchildren,
+        lthstate,(unsigned long long)lthwait,(unsigned long long)lthcont,
+        (unsigned long long)upc,(unsigned long long)ulr,(unsigned long long)usp,
+        (unsigned long long)ux0,nproc,procs);
 }
 static bool watchStarted;
 void native_legacy_display_late_probe(void) {

@@ -3,9 +3,9 @@ name: payload-linux
 run-name: payload-linux ${{ inputs.reset_after }} ${{ inputs.reset_before }}
 
 # Payload-only build on a Linux runner: reuse the prelinked kernel from the last
-# successful macOS package run (52586653376, Legacy display enabled) and rebuild
-# the FAT payload volume (device tree ADT, entry probe / panic screen, kernel
-# arguments).
+# successful macOS package run (52739118597, Legacy display + Data + key store
+# + state watchdog) and rebuild the FAT payload volume (device tree ADT, entry
+# probe / panic screen, kernel arguments, packed Data seed).
 
 on:
   workflow_dispatch:
@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prev
-          gh run download 52586653376 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
+          gh run download 52739118597 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
           ls -la prev/kernel/kernel.macho
 
       - name: apply probe overrides
