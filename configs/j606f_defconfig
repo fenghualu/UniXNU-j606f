@@ -25,6 +25,14 @@ CONFIG_XNU_OWNER_ROOT_TRUST=y
 CONFIG_XNU_OWNER_CACHE_MOUNT=y
 CONFIG_XNU_OWNER_CACHE_STARTUP=y
 CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+# Owner boot-manifest publication and writable scratch Data on /private/var
+# from the packed 3 GiB APFS Data seed (payload/j606f-data-seed.dbr, volume UUID
+# 0C862CB0-BB3E-455C-9B23-7AA6E30B60AC). NativeRamBlock expands the DBRDISK1
+# extents and serves both the seed identity and the APFS Data volume.
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="0C862CB0-BB3E-455C-9B23-7AA6E30B60AC"
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
 # No storage/display/input driver archives exist yet. UFS is disabled in the
 # shared SM6115 DTSI while the storage adapter is unimplemented.
 # CONFIG_XNU_NATIVE_UFS is not set
@@ -33,4 +41,4 @@ CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 # scripts/build-j606f-legacy-display.py into build/native-legacy-display).
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 # Board read-only UFS/GCC/SMMU diagnostic probe (package/J606fUfsProbe.c).
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a -Wl,-force_load,{tree}/build/j606f-ufs-block/libJ606fUfsBlock.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/ram-block/libRamBlock.a -Wl,-force_load,{tree}/build/j606f-ufs-probe/libJ606fUfsProbe.a -Wl,-force_load,{tree}/build/j606f-ufs-block/libJ606fUfsBlock.a"

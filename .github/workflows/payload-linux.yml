@@ -88,7 +88,8 @@ jobs:
         run: |
           python3 ../UniXNU/unixnu build payload -D . --uefi ../uefi-j606f \
             --kernel ../prev/kernel/kernel.macho --unique-chip-id 00000001 \
-            --trust-cache payload/j606f-trust.bundle
+            --trust-cache payload/j606f-trust.bundle \
+            --data-ramdisk payload/j606f-data-seed.dbr
 
       - name: upload payload
         uses: actions/upload-artifact@v4

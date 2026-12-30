@@ -161,7 +161,7 @@ jobs:
           # same original family.
           python3 ../UniXNU/unixnu fetch -D .
           python3 ../UniXNU/unixnu defconfig j606f_defconfig -D .
-          python3 ../UniXNU/unixnu build kernel -D .
+          python3 ../UniXNU/unixnu build kernel -D . --data-ramdisk payload/j606f-data-seed.dbr
           python3 ../UniXNU/unixnu build prelink -D .
           ls -la ../UniXNU/out/j606f/ipados-17.7.11-21H461/j606f/kernel/kernel.macho
 
@@ -180,7 +180,8 @@ jobs:
           scripts/package.sh \
             --os "$OS_PROFILE" \
             --uefi ../uefi-j606f \
-            --trust-cache payload/j606f-trust.bundle
+            --trust-cache payload/j606f-trust.bundle \
+            --data-ramdisk payload/j606f-data-seed.dbr
 
       - name: kernel debug artifact
         if: always()
