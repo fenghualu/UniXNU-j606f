@@ -182,7 +182,7 @@ panic_screen = true
 # j606f UFS probe archive linked in, __TEXT_EXEC's tail padding shrank to
 # 0x1f70 bytes; use the 0x2eb0-byte zero tail of the executable __KLD segment
 # (its __text ends at 0xfffffff007a19144), still below the 0x2330-byte limit.
-entry_probe_panic_cave = "0xfffffff007a25150"
+entry_probe_panic_cave = "0xfffffff007a39150"
 
 [payload.adt]
 # iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the
