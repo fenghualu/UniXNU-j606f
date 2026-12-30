@@ -911,7 +911,9 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     unsigned lflag=lp?lp->p_flag:0;
     unsigned llflag=lp?lp->p_lflag:0;
     int lchildren=lp?lp->p_childrencnt:-1;
+    if(lp)proc_lock(lp);
     thread_t lt=lp?proc_thread_c(lp):nullptr;
+    if(lp)proc_unlock(lp);
     uint64_t upc=0,ulr=0,usp=0,ux0=0;
     arm_thread_state64_t ust={};
     mach_msg_type_number_t ucnt=ARM_THREAD_STATE64_COUNT;
