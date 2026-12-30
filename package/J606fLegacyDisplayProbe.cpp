@@ -884,6 +884,10 @@ extern volatile uint32_t native_ram_block_writer_queue_max;
 extern "C" thread_t proc_thread_c(proc_t) __asm__("_proc_thread");
 extern "C" void proc_lock_c(proc_t) __asm__("_proc_lock");
 extern "C" void proc_unlock_c(proc_t) __asm__("_proc_unlock");
+extern "C" task_t proc_task_c(proc_t) __asm__("_proc_task");
+extern "C" void *get_task_map_c(task_t) __asm__("_get_task_map");
+extern "C" uint64_t task_get_all_image_info_addr_c(task_t) __asm__("_task_get_all_image_info_addr");
+extern "C" int copyinmap_c(void *,uint64_t,void *,size_t) __asm__("_copyinmap");
 static int j606f_proc_summary(char *out,size_t cap) {
     int count=0;size_t at=0;
     if(!cap)return 0;
@@ -915,6 +919,7 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     int lchildren=lp?lp->p_childrencnt:-1;
     if(lp)proc_lock_c(lp);
     thread_t lt=lp?proc_thread_c(lp):nullptr;
+    task_t ltask=lp?proc_task_c(lp):nullptr;
     if(lp)proc_unlock_c(lp);
     uint64_t upc=0,ulr=0,usp=0,ux0=0;
     arm_thread_state64_t ust={};
@@ -922,11 +927,27 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     if(lt&&thread_getstatus(lt,ARM_THREAD_STATE64,(thread_state_t)&ust,&ucnt)==KERN_SUCCESS) {
         upc=ust.pc;ulr=ust.lr;usp=ust.sp;ux0=ust.x[0];
     }
+    uint64_t iiaddr=0,imgbase=0,infoArray=0; uint32_t iicount=0;
+    if(ltask) {
+        iiaddr=task_get_all_image_info_addr_c(ltask);
+        void *lmap=get_task_map_c(ltask);
+        if(lmap&&iiaddr) {
+            uint64_t ai[4]={};
+            if(copyinmap_c(lmap,iiaddr,ai,sizeof ai)==0) {
+                iicount=(uint32_t)(ai[0]>>32);
+                infoArray=ai[1];
+                if(iicount&&infoArray) {
+                    uint64_t info[3]={};
+                    if(copyinmap_c(lmap,infoArray,info,sizeof info)==0)imgbase=info[0];
+                }
+            }
+        }
+    }
     if(lp)proc_rele(lp);
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
           "rb=%llu/%llu/%llu bytes=%llu/%llu lw=%llu h=%llu wq=%u l1=%u/%x/%x/%d\n"
-          "u=%d pc=%llx lr=%llx sp=%llx x0=%llx\n"
+          "u=%d pc=%llx lr=%llx sp=%llx x0=%llx img=%llx off=%llx ii=%llx/%u/%llx\n"
           "nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
@@ -944,7 +965,9 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         (unsigned long long)native_ram_block_gate_handoffs,
         native_ram_block_writer_queue_max,lstat,lflag,llflag,lchildren,
         (int)ucnt,(unsigned long long)upc,(unsigned long long)ulr,(unsigned long long)usp,
-        (unsigned long long)ux0,nproc,procs);
+        (unsigned long long)ux0,(unsigned long long)imgbase,
+        (unsigned long long)(imgbase?upc-imgbase:0),
+        (unsigned long long)iiaddr,iicount,(unsigned long long)infoArray,nproc,procs);
 }
 static bool watchStarted;
 void native_legacy_display_late_probe(void) {
