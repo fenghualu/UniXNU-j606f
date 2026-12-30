@@ -171,6 +171,9 @@ kernel_args = [
   # Key-store stand-in switches (weak stub until the key-store probe is linked).
   "aks=1",
   "offline-key-events=1",
+  # Temporary display/Data bring-up diagnostic: panic after 90 s with the
+  # owner Data/SystemOS, NativeRamBlock and Legacy display probe state.
+  "j606f-state-watch=90",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,
