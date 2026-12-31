@@ -979,6 +979,8 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
             }
         }
     }
+    static char diag[520];
+    native_legacy_diagnostics(diag,sizeof diag);
     if(lp)proc_rele(lp);
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
@@ -990,6 +992,7 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
           "ks=%llx kt=%llx klr=%llx ksp=%llx kfp=%llx kf=%llx\n"
           "bt=%llx/%llx/%llx/%llx/%llx/%llx/%llx/%llx\n"
           "b2=%llx/%llx/%llx/%llx/%llx/%llx/%llx/%llx\n"
+          "diag=%s\n"
           "nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
@@ -1025,7 +1028,7 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         (unsigned long long)bt[8],(unsigned long long)bt[9],(unsigned long long)bt[10],
         (unsigned long long)bt[11],(unsigned long long)bt[12],(unsigned long long)bt[13],
         (unsigned long long)bt[14],(unsigned long long)bt[15],
-        nproc,procs);
+        diag,nproc,procs);
 }
 static bool watchStarted;
 void native_legacy_display_late_probe(void) {
