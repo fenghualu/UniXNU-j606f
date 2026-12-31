@@ -26,6 +26,10 @@ on:
         description: "override j606f-usb=<mask> boot argument (empty: board.toml)"
         type: string
         default: ""
+      usb_return:
+        description: "add j606f-usb-return=<seconds> auto reset (empty: none)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -97,6 +101,16 @@ jobs:
         run: |
           sed -i "s/\"j606f-usb=[0-9]*\"/\"j606f-usb=$USB_MASK\"/" board.toml
           grep -n 'j606f-usb=' board.toml
+
+      - name: apply usb auto return
+        if: ${{ inputs.usb_return != '' }}
+        working-directory: device
+        env:
+          USB_RETURN: ${{ inputs.usb_return }}
+        run: |
+          sed -i '/j606f-usb-return=/d' board.toml
+          sed -i "/\"j606f-usb=[0-9]*\",/a\  \"j606f-usb-return=$USB_RETURN\"," board.toml
+          grep -n 'j606f-usb' board.toml
 
       - name: build payload
         working-directory: device
