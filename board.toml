@@ -161,7 +161,6 @@ kernel_args = [
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
   "j606f-skip-rootauth=1",
-  "j606f-state-watch=900",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
