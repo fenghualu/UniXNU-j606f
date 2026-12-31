@@ -77,6 +77,14 @@ static bool j606f_writable;
 static uint32_t j606f_read_errors;
 static uint32_t j606f_write_errors;
 static uint64_t j606f_io_calls;
+extern "C" {
+volatile uint64_t j606f_ufs_requests;
+volatile uint64_t j606f_ufs_cmds;
+volatile uint64_t j606f_ufs_cmd_ticks;
+volatile uint64_t j606f_ufs_timeouts;
+volatile uint64_t j606f_ufs_blocks;
+volatile uint64_t j606f_ufs_bad_status;
+}
 
 static inline uint32_t
 j606f_rd32(uintptr_t base, uint32_t off)
@@ -254,10 +262,15 @@ j606f_command(uint8_t lun, const uint8_t *cdb, uint32_t cdb_len,
 		j606f_wr32((uintptr_t)prd, 4, (uint32_t)(data_phys >> 32));
 		j606f_wr32((uintptr_t)prd, 12, length - 1U);
 	}
+	uint64_t cmd_start = j606f_cntpct();
+	j606f_ufs_cmds++;
 	if (!j606f_submit()) {
+		j606f_ufs_timeouts++;
+		j606f_ufs_cmd_ticks += j606f_cntpct() - cmd_start;
 		j606f_clean_inv(j606f_buf, J606F_BUF_BYTES);
 		return res;
 	}
+	j606f_ufs_cmd_ticks += j606f_cntpct() - cmd_start;
 	j606f_clean_inv(j606f_buf, J606F_BUF_BYTES);
 	res.ocs = *(volatile uint32_t *)(j606f_buf + 8) & 0xFFU;
 	res.response = ucd[J606F_RSP_REL + 6];
@@ -340,8 +353,10 @@ j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
 		}
 		struct j606f_ufs_status st = j606f_command(0, cdb, 10, !write, bytes);
 		if (st.ocs != 0 || st.scsi != 0) {
+			j606f_ufs_bad_status++;
 			return false;
 		}
+		j606f_ufs_blocks += chunk;
 		if (!write) {
 			memcpy(data + done * j606f_block_size, j606f_buf + J606F_DATA_OFF, bytes);
 		}
@@ -857,6 +872,7 @@ J606fUfsBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
 	UInt64 done = 0;
 	IOLockLock(j606f_gate);
 	j606f_io_calls++;
+	j606f_ufs_requests++;
 	if (!f512Emulation) {
 		UInt64 abs = fBaseLba + block;
 		while (done < nblks && status == kIOReturnSuccess) {

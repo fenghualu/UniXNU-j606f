@@ -889,6 +889,10 @@ extern "C" void *get_task_map_c(task_t) __asm__("_get_task_map");
 extern "C" uint64_t task_get_all_image_info_addr_c(task_t) __asm__("_task_get_all_image_info_addr");
 extern "C" int copyinmap_c(void *,uint64_t,void *,size_t) __asm__("_copyinmap");
 extern "C" uint64_t thread_get_kernel_stack_c(thread_t) __asm__("_thread_get_kernel_stack");
+extern "C" {
+extern volatile uint64_t j606f_ufs_requests,j606f_ufs_cmds,j606f_ufs_cmd_ticks;
+extern volatile uint64_t j606f_ufs_timeouts,j606f_ufs_blocks,j606f_ufs_bad_status;
+}
 static int j606f_proc_summary(char *out,size_t cap) {
     int count=0;size_t at=0;
     if(!cap)return 0;
@@ -930,9 +934,10 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         ux1=ust.x[1];ux2=ust.x[2];ux3=ust.x[3];ux29=ust.fp;
     }
     uint64_t iiaddr=0,imgbase=0,infoArray=0,ai0=0; uint32_t iicount=0; int icr=-1;
+    void *lmap=nullptr;
     if(ltask) {
         iiaddr=task_get_all_image_info_addr_c(ltask);
-        void *lmap=get_task_map_c(ltask);
+        lmap=get_task_map_c(ltask);
         if(lmap&&iiaddr) {
             uint64_t ai[4]={};
             icr=copyinmap_c(lmap,iiaddr,ai,sizeof ai);
@@ -947,8 +952,11 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
             }
         }
     }
+    uint64_t usr[4]={0};
+    if(lmap&&ux2&&ux2>=0x10000ULL)copyinmap_c(lmap,ux2,usr,sizeof usr);
+    uint64_t frq=0;__asm__ volatile("mrs %0, cntfrq_el0":"=r"(frq));
     uint64_t kbase=0,ktop=0,kfp=0,klr=0,ksp=0,kflag=0;
-    uint64_t bt[6]={0}; int nbt=0;
+    uint64_t bt[16]={0}; int nbt=0;
     if(lt) {
         kbase=thread_get_kernel_stack_c(lt);
         ktop=*(volatile uint64_t *)((const char *)lt+0x158);
@@ -960,7 +968,7 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
             uint64_t lo=kbase<ktop?kbase:ktop;
             uint64_t hi=kbase<ktop?ktop:kbase;
             uint64_t fp=kfp;
-            for(int i=0;i<6;i++) {
+            for(int i=0;i<16;i++) {
                 if(fp<0xfffffff000000000ULL || (fp&7))break;
                 if(fp<lo-0x1000ULL || fp>hi+0x1000ULL)break;
                 uint64_t nxt=*(volatile uint64_t *)fp;
@@ -975,10 +983,13 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
     panic("J606F-WATCH cache=%d/%d bm=%d data=%d/%d ro=%d ram=%u ks=%u/%d/%u/%u/%u\n"
           "legacy=%u surf=%d/%u/%u probe=%u start=%u client=%u/%d/%d swap=%llu/%llu xfer=%u pm=%u\n"
           "rb=%llu/%llu/%llu bytes=%llu/%llu lw=%llu h=%llu wq=%u l1=%u/%x/%x/%d\n"
+          "ufs=%llu/%llu/%llu/%llu/%llu/%llu/%llu\n"
           "u=%d pc=%llx lr=%llx sp=%llx x0=%llx x1=%llx x2=%llx x3=%llx x29=%llx\n"
           "img=%llx off=%llx ii=%llx/%u/%llx cr=%d ai0=%llx\n"
+          "fs=%llx/%llx/%llx/%llx\n"
           "ks=%llx kt=%llx klr=%llx ksp=%llx kfp=%llx kf=%llx\n"
-          "bt=%llx/%llx/%llx/%llx/%llx/%llx\n"
+          "bt=%llx/%llx/%llx/%llx/%llx/%llx/%llx/%llx\n"
+          "b2=%llx/%llx/%llx/%llx/%llx/%llx/%llx/%llx\n"
           "nproc=%d procs=%s",
         native_owner_cache_stage,native_owner_cache_status,native_owner_boot_manifest_status,
         native_owner_data_status,native_owner_data_stage,native_owner_data_readonly,
@@ -995,15 +1006,25 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         (unsigned long long)native_ram_block_lock_wait_ns,
         (unsigned long long)native_ram_block_gate_handoffs,
         native_ram_block_writer_queue_max,lstat,lflag,llflag,lchildren,
+        (unsigned long long)j606f_ufs_requests,(unsigned long long)j606f_ufs_cmds,
+        (unsigned long long)j606f_ufs_cmd_ticks,(unsigned long long)j606f_ufs_timeouts,
+        (unsigned long long)j606f_ufs_blocks,(unsigned long long)j606f_ufs_bad_status,
+        (unsigned long long)frq,
         (int)ucnt,(unsigned long long)upc,(unsigned long long)ulr,(unsigned long long)usp,
         (unsigned long long)ux0,(unsigned long long)ux1,(unsigned long long)ux2,
         (unsigned long long)ux3,(unsigned long long)ux29,
         (unsigned long long)imgbase,(unsigned long long)(imgbase?upc-imgbase:0),
         (unsigned long long)iiaddr,iicount,(unsigned long long)infoArray,icr,(unsigned long long)ai0,
+        (unsigned long long)usr[0],(unsigned long long)usr[1],
+        (unsigned long long)usr[2],(unsigned long long)usr[3],
         (unsigned long long)kbase,(unsigned long long)ktop,(unsigned long long)klr,
         (unsigned long long)ksp,(unsigned long long)kfp,(unsigned long long)kflag,
         (unsigned long long)bt[0],(unsigned long long)bt[1],(unsigned long long)bt[2],
         (unsigned long long)bt[3],(unsigned long long)bt[4],(unsigned long long)bt[5],
+        (unsigned long long)bt[6],(unsigned long long)bt[7],
+        (unsigned long long)bt[8],(unsigned long long)bt[9],(unsigned long long)bt[10],
+        (unsigned long long)bt[11],(unsigned long long)bt[12],(unsigned long long)bt[13],
+        (unsigned long long)bt[14],(unsigned long long)bt[15],
         nproc,procs);
 }
 static bool watchStarted;
