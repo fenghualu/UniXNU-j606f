@@ -34,6 +34,7 @@ extern "C" uint64_t native_legacy_surface_width(OSObject *);
 extern "C" uint64_t native_legacy_surface_height(OSObject *);
 extern "C" uint64_t native_legacy_surface_stride(OSObject *);
 extern "C" kmod_info_t g_kernel_kmod_info;
+extern "C" void j606f_usb_legacy_bind(unsigned (*)(char *,unsigned));
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
@@ -841,8 +842,7 @@ void native_legacy_display_probe(void) {
     // reach this boot-thread entry. Run class constructors only once; a second
     // postModLoad would attempt to register the same metaclasses again.
     if(native_legacy_stage)return;
-    { extern "C" void j606f_usb_legacy_bind(unsigned (*)(char *,unsigned));
-      j606f_usb_legacy_bind(native_legacy_diagnostics); }
+    j606f_usb_legacy_bind(native_legacy_diagnostics);
     native_legacy_stage=1;void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if(!handle){native_legacy_display_checkpoint();return;}
     native_legacy_display_static_init();native_gop_presenter_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
