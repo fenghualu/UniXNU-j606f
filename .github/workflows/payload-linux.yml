@@ -18,6 +18,14 @@ on:
         description: "optional override for the reset-before flag (true/false, empty: board.toml)"
         type: string
         default: ""
+      kernel_run:
+        description: "run id providing images-17-4k/kernel/kernel.macho"
+        type: string
+        default: "53012814015"
+      usb_mask:
+        description: "override j606f-usb=<mask> boot argument (empty: board.toml)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -59,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prev
-          gh run download 52975648771 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
+          gh run download "${{ inputs.kernel_run }}" --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
           ls -la prev/kernel/kernel.macho
 
       - name: apply probe overrides
@@ -80,6 +88,15 @@ jobs:
             sed -i '/^entry_probe_reset_delay = /a entry_probe_reset_before = true' board.toml
           fi
           grep -n 'entry_probe_reset' board.toml
+
+      - name: apply usb mask
+        if: ${{ inputs.usb_mask != '' }}
+        working-directory: device
+        env:
+          USB_MASK: ${{ inputs.usb_mask }}
+        run: |
+          sed -i "s/\"j606f-usb=[0-9]*\"/\"j606f-usb=$USB_MASK\"/" board.toml
+          grep -n 'j606f-usb=' board.toml
 
       - name: build payload
         working-directory: device
