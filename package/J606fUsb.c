@@ -678,54 +678,6 @@ usb_audit_smmu(void)
 	USB_LOG("audit smmu sid120 matches=%u", found);
 }
 
-/* Read-only SMMU dump: every context bank's config, one line each. */
-static void
-usb_dump_smmu_banks(void)
-{
-	uint32_t id1 = usb_read32(usb.smmu, USB_SMMU_ID1);
-	uint32_t pgshift = (id1 & USB_SMMU_ID1_PAGESIZE) != 0u ? 16u : 12u;
-	uint32_t npage = 1u << (((id1 >> 28) &
-	    USB_SMMU_ID1_NUMPAGENDXB_MASK) + 1u);
-	uint32_t numcb = id1 & USB_SMMU_ID1_NUMCB_MASK;
-	uintptr_t gr1 = usb.smmu + (1u << pgshift);
-	uintptr_t cb_base = usb.smmu + (npage << pgshift);
-	uint32_t bank;
-
-	for (bank = 0; bank < numcb; bank++) {
-		uintptr_t cb = cb_base + ((uintptr_t)bank << pgshift);
-
-		USB_LOG("dwc3 smmu bank%u cbar=%08x sctlr=%08x tcr=%08x "
-		    "ttbr0=%08x fsr=%08x", bank,
-		    usb_read32(gr1, 4u * bank),
-		    usb_read32(cb, USB_SMMU_CB_SCTLR),
-		    usb_read32(cb, USB_SMMU_CB_TCR),
-		    usb_read32(cb, USB_SMMU_CB_TTBR0),
-		    usb_read32(cb, USB_SMMU_CB_FSR));
-	}
-}
-
-static void
-usb_dump_smmu_fault(uint32_t bank)
-{
-	uint32_t id1 = usb_read32(usb.smmu, USB_SMMU_ID1);
-	uint32_t pgshift = (id1 & USB_SMMU_ID1_PAGESIZE) != 0u ? 16u : 12u;
-	uint32_t npage = 1u << (((id1 >> 28) &
-	    USB_SMMU_ID1_NUMPAGENDXB_MASK) + 1u);
-	uintptr_t cb = usb.smmu + (npage << pgshift) +
-	    ((uintptr_t)bank << pgshift);
-	uint32_t far_lo = usb_read32(cb, USB_SMMU_CB_FAR);
-	uint32_t far_hi = usb_read32(cb, USB_SMMU_CB_FAR + 4u);
-
-	USB_LOG("dwc3 smmu gfsr=%08x gfsynr=%08x/%08x/%08x",
-	    usb_read32(usb.smmu, USB_SMMU_GFSR),
-	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0),
-	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0 + 4u),
-	    usb_read32(usb.smmu, USB_SMMU_GFSYNR0 + 8u));
-	USB_LOG("dwc3 smmu cb%u fsr=%08x fsynr0=%08x far=%08x%08x",
-	    bank, usb_read32(cb, USB_SMMU_CB_FSR),
-	    usb_read32(cb, USB_SMMU_CB_FSYNR0), far_hi, far_lo);
-}
-
 static void
 usb_audit(void)
 {
@@ -1042,12 +994,8 @@ usb_stage_dwc3(unsigned int mask)
 	    (unsigned)(usb.evphys >> 32),
 	    (unsigned)(usb.evphys & 0xffffffffu));
 	USB_STEP_DONE(4);
-	/* SMMU is read-only here: the Gen 87 S2CR bypass write was trapped to
-	 * FAULT by TZ. Dump every context bank before start and check the
-	 * fault registers and event count after the link comes up. */
-	if (usb.smmu != 0u) {
-		usb_dump_smmu_banks();
-	}
+	/* Context-bank register dumps hang this board's SoC (the gta4l Gen 89
+	 * dump is not safe here); only global SMMU fault registers are read. */
 	USB_STEP_DONE(5);
 	/* Core soft reset (device side). */
 	(void)usb_rmw(usb.dwc3, USB_DWC3_DCTL, 0u, USB_DWC3_DCTL_CSFTRST);
@@ -1139,7 +1087,9 @@ usb_stage_dwc3(unsigned int mask)
 		USB_LOG("dwc3 evcnt=%08x", evcnt);
 		USB_LOG("dwc3 ev0=%08x %08x %08x %08x", ev[0], ev[1],
 		    ev[2], ev[3]);
-		usb_dump_smmu_fault(1u);
+		USB_LOG("dwc3 smmu gfsr=%08x gfsynr0=%08x",
+		    usb_read32(usb.smmu, USB_SMMU_GFSR),
+		    usb_read32(usb.smmu, USB_SMMU_GFSYNR0));
 	}
 	USB_STEP_DONE(12);
 	if (enum_ok) {
