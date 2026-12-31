@@ -528,6 +528,8 @@ j606f_media_uuid_exists(const char *uuid)
 	return found;
 }
 
+extern "C" void j606f_usb_start(void) __attribute__((weak_import));
+
 class J606fUfsBlock : public IOBlockStorageDevice {
 	OSDeclareDefaultStructors(J606fUfsBlock)
 	uint64_t fBaseLba;
@@ -792,6 +794,9 @@ J606fUfsBlock::start(IOService *provider)
 	} else {
 		j606f_set_internal_properties(this);
 		registerService();
+	}
+	if (j606f_usb_start) {
+		j606f_usb_start();
 	}
 	if (diag) {
 		uint8_t probe[J606F_BLOCK];
