@@ -76,6 +76,7 @@ jobs:
           )
           echo "CONTAINER=$CONTAINER"
           diskutil apfs resizeContainer "$CONTAINER" 0
+          diskutil mount -mountPoint "$MOUNT" "${DEV#/dev/}" || true
           echo "=== before ownership ==="
           ls -ldn "$MOUNT" "$MOUNT/mobile" "$MOUNT/mobile/Library" "$MOUNT/mobile/tmp" "$MOUNT/root" "$MOUNT/db" "$MOUNT/tmp" "$MOUNT/run" 2>&1 || true
           sudo chown -R 501:501 "$MOUNT/mobile"
