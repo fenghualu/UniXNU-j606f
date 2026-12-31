@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prev
-          gh run download 52903737290 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
+          gh run download 52975648771 --repo fenghualu/UniXNU-j606f -n images-17-4k -D prev
           ls -la prev/kernel/kernel.macho
 
       - name: apply probe overrides
