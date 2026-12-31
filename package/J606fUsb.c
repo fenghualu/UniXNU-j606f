@@ -45,6 +45,14 @@ extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
 typedef unsigned (*j606f_usb_legacy_diag_t)(char *out, unsigned cap);
 static j606f_usb_legacy_diag_t usb_legacy_diag;
 static struct j606f_usb_gadget *usb_state_gadget;
+static int usb_step_limit = 99;
+
+#define USB_STEP_DONE(n) do { \
+	if (usb_step_limit <= (n)) { \
+		USB_LOG("step %d done", (n)); \
+		return 1; \
+	} \
+} while (0)
 
 void
 j606f_usb_legacy_bind(j606f_usb_legacy_diag_t diagnostics)
@@ -974,6 +982,7 @@ usb_stage_dwc3(unsigned int mask)
 	reg = usb_rmw(usb.qs, USB_QSCRATCH_GENERAL_CFG,
 	    USB_SCRATCH_PIPE_UTMI_CLK_DIS, 0u);
 	USB_LOG("dwc3 qscratch general=%08x", reg);
+	USB_STEP_DONE(1);
 	/* VBUS override only when PMI632 reports USBIN plug and APSD done. */
 	{
 		int plug;
@@ -1007,12 +1016,14 @@ usb_stage_dwc3(unsigned int mask)
 		    usb_read32(usb.qs, USB_SCRATCH_HS_PHY_CTRL),
 		    usb_read32(usb.qs, USB_SCRATCH_SS_PHY_CTRL));
 	}
+	USB_STEP_DONE(2);
 	reg = usb_read32(usb.dwc3, USB_DWC3_GSNPSID);
 	USB_LOG("dwc3 id=%08x", reg);
 	if ((reg & 0xffff0000u) != 0x55330000u) {
 		USB_LOG("dwc3 abort bad-id");
 		return 0;
 	}
+	USB_STEP_DONE(3);
 	if (usb.evbuf == 0) {
 		usb.evbuf = IOMallocContiguous(USB_DWC3_EVENT_SIZE, 4096u,
 		    &usb.evphys);
@@ -1030,12 +1041,14 @@ usb_stage_dwc3(unsigned int mask)
 	USB_LOG("dwc3 evbuf=%p phys=%08x/%08x", usb.evbuf,
 	    (unsigned)(usb.evphys >> 32),
 	    (unsigned)(usb.evphys & 0xffffffffu));
+	USB_STEP_DONE(4);
 	/* SMMU is read-only here: the Gen 87 S2CR bypass write was trapped to
 	 * FAULT by TZ. Dump every context bank before start and check the
 	 * fault registers and event count after the link comes up. */
 	if (usb.smmu != 0u) {
 		usb_dump_smmu_banks();
 	}
+	USB_STEP_DONE(5);
 	/* Core soft reset (device side). */
 	(void)usb_rmw(usb.dwc3, USB_DWC3_DCTL, 0u, USB_DWC3_DCTL_CSFTRST);
 	loop = 0;
@@ -1052,6 +1065,7 @@ usb_stage_dwc3(unsigned int mask)
 		USB_LOG("dwc3 abort reset-timeout");
 		return 0;
 	}
+	USB_STEP_DONE(6);
 	/* UTMI 8-bit PHY interface, HS reference clock scheme. */
 	reg = usb_rmw(usb.dwc3, USB_DWC3_GUSB2PHYCFG,
 	    USB_DWC3_GUSB2PHYCFG_SUSPHY |
@@ -1064,6 +1078,7 @@ usb_stage_dwc3(unsigned int mask)
 	reg = usb_rmw(usb.dwc3, USB_DWC3_GCTL,
 	    USB_DWC3_GCTL_PRTCAP_MASK, USB_DWC3_GCTL_PRTCAP_DEVICE);
 	USB_LOG("dwc3 gctl=%08x", reg);
+	USB_STEP_DONE(7);
 	usb_write32(usb.dwc3, USB_DWC3_GEVNTADRLO,
 	    (uint32_t)(usb.evphys & 0xffffffffu));
 	usb_write32(usb.dwc3, USB_DWC3_GEVNTADRHI,
@@ -1077,9 +1092,11 @@ usb_stage_dwc3(unsigned int mask)
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTADRLO),
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTADRHI),
 	    usb_read32(usb.dwc3, USB_DWC3_GEVNTSIZ));
+	USB_STEP_DONE(8);
 	if ((mask & J606F_USB_STAGE_ENUM) != 0u) {
 		enum_ok = usb_gadget_prepare();
 	}
+	USB_STEP_DONE(9);
 	/* Start the device controller (DCTL.RunStop=1). */
 	reg = usb_read32(usb.dwc3, USB_DWC3_DCTL);
 	reg &= ~USB_DWC3_DCTL_KEEP_CONNECT;
@@ -1097,6 +1114,7 @@ usb_stage_dwc3(unsigned int mask)
 	USB_LOG("dwc3 run dctl=%08x dsts=%08x halt=%u",
 	    usb_read32(usb.dwc3, USB_DWC3_DCTL),
 	    usb_read32(usb.dwc3, USB_DWC3_DSTS), loop);
+	USB_STEP_DONE(10);
 	for (i = 0; i < 1500u; i++) {
 		dsts = usb_read32(usb.dwc3, USB_DWC3_DSTS);
 		if (dsts != last) {
@@ -1113,6 +1131,7 @@ usb_stage_dwc3(unsigned int mask)
 	}
 	USB_LOG("dwc3 done hs=%u dsts=%08x", seen_hs,
 	    usb_read32(usb.dwc3, USB_DWC3_DSTS));
+	USB_STEP_DONE(11);
 	if (usb.smmu != 0u) {
 		uint32_t evcnt = usb_read32(usb.dwc3, USB_DWC3_GEVNTCOUNT);
 		volatile uint32_t *ev = usb.evbuf;
@@ -1122,6 +1141,7 @@ usb_stage_dwc3(unsigned int mask)
 		    ev[2], ev[3]);
 		usb_dump_smmu_fault(1u);
 	}
+	USB_STEP_DONE(12);
 	if (enum_ok) {
 		USB_LOG("enum poll start state=%u", usb.gadget.state);
 		for (;;) {
@@ -1274,6 +1294,10 @@ usb_thread(void *arg, wait_result_t wait_result)
 	/* Auto-return is a diagnostic control: absent means stay in UniXNU. */
 	(void)PE_parse_boot_argn("j606f-usb-return", &return_seconds,
 	    sizeof(return_seconds));
+	usb_step_limit = 99;
+	(void)PE_parse_boot_argn("j606f-usb-step", &usb_step_limit,
+	    sizeof(usb_step_limit));
+	USB_LOG("step limit=%d", usb_step_limit);
 	if (return_seconds != 0u) {
 		thread_t return_thread = 0;
 
