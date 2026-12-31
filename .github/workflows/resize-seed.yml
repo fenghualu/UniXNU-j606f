@@ -1,0 +1,93 @@
+name: resize-seed
+
+# Grow the committed packed Data seed in place without changing its APFS
+# volume UUID, and repair mobile ownership and tmp permissions while mounted.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resize:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: device
+      - uses: actions/checkout@v4
+        with:
+          repository: fenghualu/UniXNU
+          path: UniXNU
+      - name: fetch DarwinBoot submodule
+        run: git -C UniXNU submodule update --init --depth 1 drivers/DarwinBoot
+      - name: unpack, grow, fix ownership and repack the seed
+        working-directory: device
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('../UniXNU/drivers/DarwinBoot/Test').resolve()))
+          import packed_ramdisk
+          blob = Path('payload/j606f-data-seed.dbr').read_bytes()
+          logical, extents = packed_ramdisk.regions(blob)
+          raw = Path(os.environ['RUNNER_TEMP']) / 'seed.raw'
+          with raw.open('wb') as f:
+              f.truncate(logical)
+              for offset, data in extents:
+                  f.seek(offset)
+                  f.write(data)
+          print('raw', raw, raw.stat().st_size)
+          PY
+          RAW="$RUNNER_TEMP/seed.raw"
+          hdiutil resize -size 1024m -imagekey diskimage-class=CRawDiskImage "$RAW"
+          MOUNT="$RUNNER_TEMP/seed-mount"
+          mkdir -p "$MOUNT"
+          hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse \
+            -mountpoint "$MOUNT" -plist "$RAW" > "$RUNNER_TEMP/attach.plist"
+          cleanup() { hdiutil detach "$MOUNT" -force || true; }
+          trap cleanup EXIT
+          DEV=$(diskutil info "$MOUNT" | awk -F': *' '/Device Node:/ {print $2}')
+          echo "DEV=$DEV"
+          diskutil apfs resizeContainer "${DEV#/dev/}" 0
+          echo "=== before ownership ==="
+          ls -ldn "$MOUNT" "$MOUNT/mobile" "$MOUNT/mobile/Library" "$MOUNT/mobile/tmp" "$MOUNT/root" "$MOUNT/db" "$MOUNT/tmp" "$MOUNT/run" 2>&1 || true
+          sudo chown -R 501:501 "$MOUNT/mobile"
+          sudo chown -R 0:0 "$MOUNT/root" "$MOUNT/db" 2>/dev/null || true
+          sudo chmod 1777 "$MOUNT/tmp" "$MOUNT/mobile/tmp" 2>/dev/null || true
+          echo "=== after ownership and capacity ==="
+          ls -ldn "$MOUNT/mobile" "$MOUNT/mobile/tmp" "$MOUNT/tmp"
+          df -m "$MOUNT"
+          hdiutil detach "$MOUNT"
+          trap - EXIT
+          python3 - <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path('../UniXNU/drivers/DarwinBoot/Test').resolve()))
+          sys.path.insert(0, str(Path('../UniXNU/scripts').resolve()))
+          import packed_ramdisk
+          from unixnu import runtime
+          raw = Path(os.environ['RUNNER_TEMP']) / 'seed.raw'
+          out = Path(os.environ['RUNNER_TEMP']) / 'j606f-data-seed-resized.dbr'
+          packed_ramdisk.pack(raw, out)
+          report = {
+              'volume_uuid': runtime.seed_uuid(Path('../UniXNU').resolve(), out),
+              'bytes': out.stat().st_size,
+              'sha256': hashlib.sha256(out.read_bytes()).hexdigest(),
+              'mib': 1024,
+              'build': '21H461',
+          }
+          out.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: j606f-data-seed-resized
+          path: |
+            ${{ runner.temp }}/j606f-data-seed-resized.dbr
+            ${{ runner.temp }}/j606f-data-seed-resized.json
+          if-no-files-found: error
+          retention-days: 7
