@@ -773,7 +773,7 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
         if(!PE_current_console(&anchorVideo) && anchorVideo.v_depth==32 &&
            anchorVideo.v_rowBytes<=65536 &&
            anchorVideo.v_width==width && anchorVideo.v_height==height &&
-           anchorVideo.v_baseAddr==mapping->getPhysicalAddress() && !anchorVideo.v_rotate) {
+           (anchorVideo.v_baseAddr & ~1ULL)==mapping->getPhysicalAddress() && !anchorVideo.v_rotate) {
             mapping->retain();
             if(boot_progress_pulse_anchor(mapping->getVirtualAddress(),mapping->getLength(),width,height,
                 (unsigned)anchorVideo.v_rowBytes))diagnosticAnchorMapping=mapping;
@@ -790,7 +790,7 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     // only the published display-scale; the scanout copy still moves one actual pixel per pixel.
     if(enabled<1 || enabled>3 || phase!=4 || unitScaleChosen || PE_current_console(&video) ||
        video.v_width!=width || video.v_height!=height || video.v_rotate ||
-       mapping->getPhysicalAddress()!=video.v_baseAddr)return false;
+       mapping->getPhysicalAddress()!=(video.v_baseAddr & ~1ULL))return false;
     // Explicit offline UI policy: `enabled` actual GOP scanout pixels per logical
     // point in each direction (1 = native pixels). This is not physical pixel density,
     // panel timing, an Apple device identity or a synthesized mode list.
@@ -1060,7 +1060,7 @@ void native_legacy_display_late_probe(void) {
         && video.v_baseAddr && video.v_width && video.v_height && video.v_depth==32
         && !video.v_rotate && video.v_width<=16384 && video.v_height<=16384
         && video.v_rowBytes>=video.v_width*4 && video.v_rowBytes<=UINT64_MAX/video.v_height) {
-        native_legacy_video_base=video.v_baseAddr;native_legacy_video_bytes=video.v_rowBytes*video.v_height;
+        native_legacy_video_base=video.v_baseAddr & ~1ULL;native_legacy_video_bytes=video.v_rowBytes*video.v_height;
         // A real firmware framebuffer resource, with addresses and extent
         // obtained from the actual GOP handoff. It has no invented compatible,
         // display list, panel timing, GPU/fence completion or vendor registers.
@@ -1068,7 +1068,9 @@ void native_legacy_display_late_probe(void) {
         native_legacy_nub=(uintptr_t)nub;bool nubAttached=false,nubStarted=false,attached=false,started=false;
         IORegistryEntry *displayTreeParent=nullptr;bool dtAttached=false;
         IOService *parent=IOService::getResourceService();
-        IODeviceMemory *memory=IODeviceMemory::withRange(video.v_baseAddr,video.v_rowBytes*video.v_height);
+        // DarwinBoot sets bit 0 of Video.v_baseAddr as a physical-address flag; clear it so the
+        // mapped scanout virtual address is 4-byte aligned for the display copy backends.
+        IODeviceMemory *memory=IODeviceMemory::withRange(video.v_baseAddr & ~1ULL,video.v_rowBytes*video.v_height);
         OSArray *ranges=OSArray::withCapacity(1);
         if(nub && memory && ranges && parent && nub->init()) {
             ranges->setObject(memory);nub->setDeviceMemory(ranges);nub->setName("NativeGOPFramebuffer");
