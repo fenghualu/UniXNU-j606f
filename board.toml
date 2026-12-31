@@ -177,7 +177,7 @@ kernel_args = [
   "offline-key-events=1",
   # Temporary display/Data bring-up diagnostic: panic after 120 s with the
   # owner Data/SystemOS, NativeRamBlock, key-store, process and Legacy display state.
-  "j606f-state-watch=1800",
+  "j606f-state-watch=120",
 ]
 # Patch the payload copy of the kernel with the entry probe and panic screen so
 # early kernel failures are drawn on the framebuffer (blue = MMU-off entry,
