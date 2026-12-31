@@ -156,7 +156,6 @@ kernel_args = [
   # Publish the SM6115 UFS IOBlockStorageDevice and SHNGROOT OS/SystemOS
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
-  "j606f-state-watch=1950",
   "j606f-skip-rootauth=1",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
