@@ -195,6 +195,17 @@ entry_probe_panic_cave = "0xfffffff007a3d150"
 # iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the
 # build (--unique-chip-id / UNIXNU_UNIQUE_CHIP_ID).
 chip_id = "8011"
+# DarwinBoot owned window. Without this property the loader falls back to its
+# 256 MiB default (DarwinBoot.c WINDOW_SIZE): the 1800 s state watchdog on
+# 2026-12-31 reported vm_page_pages 0xb8b4 (~185 MiB) and vm_page_free_count
+# 0x1de, and iPadOS userspace stalled spawning xpcproxy without ever starting
+# SpringBoard/backboardd. The middle 2 GiB bank 0x80000000..0x100000000 has
+# one 2 MiB reservation at 0x89B01000, leaving the contiguous free run
+# 0x89D01000..0x100000000 (~1892 MiB). DarwinBoot aligns the window to 2 MiB
+# plus the kernel link offset (0x4000 -> start 0x89E04000), so 1664 MiB leaves
+# ~228 MiB slack and stays below 4 GiB like the gta4l SM6115 reference port
+# (which uses 1984 MiB at 0x80000000; windows above 4 GiB froze on dizi).
+owned_memory_size = "0x68000000"
 # OS volume UUID of the pinned iPadOS 17.7.11 21H461 OS disk image
 # (044-76040-038.dmg), same as the verified SM6115 gta4l 17.7.11 port.
 root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
