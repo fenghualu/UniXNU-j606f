@@ -38,47 +38,60 @@ extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
 
 #define j606f_log_flush_now() ((void)0)
 
-extern unsigned native_legacy_diagnostics(char *out, unsigned cap) __attribute__((weak_import));
-extern volatile uint32_t native_legacy_stage __attribute__((weak_import));
-extern volatile uint64_t native_legacy_first_swap_us __attribute__((weak_import));
-extern volatile uint64_t native_legacy_first_retire_us __attribute__((weak_import));
-extern volatile uint32_t native_legacy_transfer_calls __attribute__((weak_import));
-extern volatile int native_legacy_transfer_status __attribute__((weak_import));
-extern volatile uint64_t native_legacy_transfer_bytes __attribute__((weak_import));
-extern volatile uint32_t native_legacy_retirement_calls __attribute__((weak_import));
+/* The original-family display probe is linked in a late archive after the
+ * reference kernel pass, so its diagnostics cannot be referenced directly
+ * from this archive.  The probe registers its formatter here at probe
+ * entry; until then the state line reports "legacy=unbound". */
+typedef unsigned (*j606f_usb_legacy_diag_t)(char *out, unsigned cap);
+static j606f_usb_legacy_diag_t usb_legacy_diag;
+static struct j606f_usb_gadget *usb_state_gadget;
+
+void
+j606f_usb_legacy_bind(j606f_usb_legacy_diag_t diagnostics)
+{
+	usb_legacy_diag = diagnostics;
+}
 
 static unsigned
 usb_bus_state(void *ctx, char *out, uint32_t cap)
 {
 	unsigned at;
-	char *diag;
-	unsigned dcap;
 	unsigned n;
+	unsigned room;
 
 	(void)ctx;
 	if (out == 0 || cap < 64u) {
 		return 0u;
 	}
-	at = (unsigned)snprintf(out, cap,
-	    "J606F-USB state L%u SW%llu/%llu X%u/%d/%llu/%u ",
-	    (&native_legacy_stage != 0) ? native_legacy_stage : 0u,
-	    &native_legacy_first_swap_us ? (unsigned long long)native_legacy_first_swap_us : 0ull,
-	    &native_legacy_first_retire_us ? (unsigned long long)native_legacy_first_retire_us : 0ull,
-	    &native_legacy_transfer_calls ? native_legacy_transfer_calls : 0u,
-	    &native_legacy_transfer_status ? native_legacy_transfer_status : -1,
-	    &native_legacy_transfer_bytes ? (unsigned long long)native_legacy_transfer_bytes : 0ull,
-	    &native_legacy_retirement_calls ? native_legacy_retirement_calls : 0u);
-	if (at + 8u >= cap) {
-		at = cap - 2u;
+	at = (unsigned)snprintf(out, cap, "J606F-USB state ");
+	if (at >= cap) {
+		at = cap - 1u;
 	}
-	if (native_legacy_diagnostics != 0) {
-		diag = out + at;
-		dcap = cap - at - 1u;
-		n = native_legacy_diagnostics(diag, dcap);
-		if (n > dcap) {
-			n = dcap;
+	room = cap - at - 1u;
+	if (usb_legacy_diag != 0) {
+		n = usb_legacy_diag(out + at, room);
+		if (n > room) {
+			n = room;
 		}
 		at += n;
+	} else {
+		n = (unsigned)snprintf(out + at, cap - at,
+		    "legacy=unbound");
+		at += n > room ? room : n;
+	}
+	room = cap - at - 1u;
+	if (usb_state_gadget != 0 && room > 0u) {
+		n = (unsigned)snprintf(out + at, cap - at,
+		    " u=%u/%u/%u/%u/%u/%u",
+		    usb_state_gadget->events, usb_state_gadget->setups,
+		    usb_state_gadget->rx_packets,
+		    usb_state_gadget->rx_bytes,
+		    usb_state_gadget->tx_done,
+		    usb_state_gadget->bulk_in_busy);
+		at += n > room ? room : n;
+	}
+	if (at + 2u >= cap) {
+		at = cap - 2u;
 	}
 	out[at++] = '\n';
 	out[at] = 0;
@@ -931,6 +944,7 @@ usb_gadget_prepare(void)
 		USB_LOG("enum abort start");
 		return 0;
 	}
+	usb_state_gadget = &usb.gadget;
 	usb.gadget_ready = 1;
 	USB_LOG("enum armed ctrl=%08x/%08x trb=%08x/%08x",
 	    (unsigned)(usb.ctrlphys >> 32), (unsigned)usb.ctrlphys,
@@ -1135,8 +1149,6 @@ usb_stage_dwc3(unsigned int mask)
 	return seen_hs;
 }
 
-extern void j606f_usb_native_start(void);
-
 /* U4 native Apple USB stack hardware helpers.  The PHY stage has already
  * reset QUSB2/GCC; this finishes the QSCRATCH UTMI/VBUS select and checks
  * the DWC3 core ID so Gta4lUsbDevice can program the core itself. */
@@ -1291,23 +1303,11 @@ usb_thread(void *arg, wait_result_t wait_result)
 		phy_ok = usb_stage_gcc_phy();
 	}
 	if (mask & J606F_USB_STAGE_NATIVE) {
-		if ((mask & J606F_USB_STAGE_PHY) && !phy_ok) {
-			USB_LOG("native skip phy-fail");
-		} else {
-			j606f_usb_native_start();
-		}
+		USB_LOG("native stage not built in this archive");
 	}
 	if (mask & J606F_USB_STAGE_DWC3) {
-		int u4_stack = 1;
-		int u4_wanted = 1;
-
-		(void)PE_parse_boot_argn("j606f-usb-stack",
-		    &u4_stack, sizeof(u4_stack));
-		u4_wanted = u4_stack != 0;
 		if ((mask & J606F_USB_STAGE_PHY) && !phy_ok) {
 			USB_LOG("dwc3 skip phy-fail");
-		} else if (u4_wanted && (mask & J606F_USB_STAGE_NATIVE)) {
-			USB_LOG("dwc3 skip u4-stack");
 		} else {
 			(void)usb_stage_dwc3(mask);
 		}
