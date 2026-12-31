@@ -890,8 +890,8 @@ extern "C" uint64_t task_get_all_image_info_addr_c(task_t) __asm__("_task_get_al
 extern "C" int copyinmap_c(void *,uint64_t,void *,size_t) __asm__("_copyinmap");
 extern "C" uint64_t thread_get_kernel_stack_c(thread_t) __asm__("_thread_get_kernel_stack");
 extern "C" {
-extern volatile uint64_t j606f_ufs_requests,j606f_ufs_cmds,j606f_ufs_cmd_ticks;
-extern volatile uint64_t j606f_ufs_timeouts,j606f_ufs_blocks,j606f_ufs_bad_status;
+extern uint64_t j606f_ufs_requests,j606f_ufs_cmds,j606f_ufs_cmd_ticks;
+extern uint64_t j606f_ufs_timeouts,j606f_ufs_blocks,j606f_ufs_bad_status;
 }
 static int j606f_proc_summary(char *out,size_t cap) {
     int count=0;size_t at=0;

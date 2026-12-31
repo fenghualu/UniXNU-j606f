@@ -78,12 +78,12 @@ static uint32_t j606f_read_errors;
 static uint32_t j606f_write_errors;
 static uint64_t j606f_io_calls;
 extern "C" {
-volatile uint64_t j606f_ufs_requests;
-volatile uint64_t j606f_ufs_cmds;
-volatile uint64_t j606f_ufs_cmd_ticks;
-volatile uint64_t j606f_ufs_timeouts;
-volatile uint64_t j606f_ufs_blocks;
-volatile uint64_t j606f_ufs_bad_status;
+uint64_t j606f_ufs_requests;
+uint64_t j606f_ufs_cmds;
+uint64_t j606f_ufs_cmd_ticks;
+uint64_t j606f_ufs_timeouts;
+uint64_t j606f_ufs_blocks;
+uint64_t j606f_ufs_bad_status;
 }
 
 static inline uint32_t
