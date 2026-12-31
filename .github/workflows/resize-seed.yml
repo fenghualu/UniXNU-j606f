@@ -34,16 +34,23 @@ jobs:
           import packed_ramdisk
           blob = Path('payload/j606f-data-seed.dbr').read_bytes()
           logical, extents = packed_ramdisk.regions(blob)
-          raw = Path(os.environ['RUNNER_TEMP']) / 'seed.raw'
+          raw = Path(os.environ['RUNNER_TEMP']) / 'seed-small.raw'
           with raw.open('wb') as f:
               f.truncate(logical)
               for offset, data in extents:
                   f.seek(offset)
                   f.write(data)
-          print('raw', raw, raw.stat().st_size)
+          big = Path(os.environ['RUNNER_TEMP']) / 'seed.raw'
+          with big.open('wb') as out, raw.open('rb') as src:
+              out.truncate(1024 * 1024 * 1024)
+              while True:
+                  chunk = src.read(1024 * 1024)
+                  if not chunk:
+                      break
+                  out.write(chunk)
+          print('raw', big, big.stat().st_size)
           PY
           RAW="$RUNNER_TEMP/seed.raw"
-          hdiutil resize -size 1024m -imagekey diskimage-class=CRawDiskImage "$RAW"
           MOUNT="$RUNNER_TEMP/seed-mount"
           mkdir -p "$MOUNT"
           hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse \
