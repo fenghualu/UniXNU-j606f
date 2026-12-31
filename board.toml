@@ -151,12 +151,17 @@ kernel_args = [
   "keepsym=1",
   "armcpu-timer-intid=19",
   "cpus=4",
+  # Enable the remaining 3 cores of the SM6115 (same mechanism as gta4l;
+  # cpus=4 matches this kernel's MAX_CPUS=4).
+  "sheng-smp=1",
+  "armcpu-self-ipi=1",
   "armcpu-spi-ipi=1",
   "armcpu-spi-ipi-base=536",
   # Publish the SM6115 UFS IOBlockStorageDevice and SHNGROOT OS/SystemOS
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
   "j606f-skip-rootauth=1",
+  "j606f-state-watch=900",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
@@ -204,7 +209,7 @@ chip_id = "8011"
 # plus the kernel link offset (0x4000 -> start 0x89E04000), so 1664 MiB leaves
 # ~228 MiB slack and stays below 4 GiB like the gta4l SM6115 reference port
 # (which uses 1984 MiB at 0x80000000; windows above 4 GiB froze on dizi).
-owned_memory_size = "0x68000000"
+owned_memory_size = "0x75000000"
 # OS volume UUID of the pinned iPadOS 17.7.11 21H461 OS disk image
 # (044-76040-038.dmg), same as the verified SM6115 gta4l 17.7.11 port.
 root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
