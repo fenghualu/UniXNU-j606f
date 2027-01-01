@@ -136,6 +136,7 @@ static struct {
 	uint32_t wr_part, wr_off, wr_chunks;
 	int32_t last_rc;
 	uint32_t last_len;
+	uint32_t g_ilm, r_ilm, g_dlm, r_dlm, rdback, boot_attempts;
 	uint32_t frames, contacts, read_errors, px, py, last_contacts;
 	uint8_t last[8];
 } jt;
@@ -671,7 +672,6 @@ jt_boot(const uint8_t *data)
 	uint8_t fw[2];
 
 	jt.error = -31;
-	geni_spi_setup(&jt_spi, JT_SPI_MODE, JT_SPI_CS);
 	if (jt_bootloader_reset() != 0) {
 		return -1;
 	}
@@ -703,6 +703,26 @@ jt_boot(const uint8_t *data)
 		return -1;
 	}
 	jt.error = -34;
+	{
+		static const uint32_t samples[6] = {
+			0x00000u, 0x08000u, 0x1a000u,
+			0x20000u, 0x24000u, 0x2b000u
+		};
+		uint32_t k;
+
+		jt.rdback = 0u;
+		for (k = 0u; k < 6u; k++) {
+			uint8_t rb[8];
+			uint32_t fo = (samples[k] >= 0x20000u) ?
+			    (0x22000u + samples[k] - 0x20000u) :
+			    (0x200u + samples[k]);
+
+			if (jt_read_addr(samples[k], rb, 8u) != 0 ||
+			    memcmp(rb, data + fo, 8u) != 0) {
+				jt.rdback |= 1u << k;
+			}
+		}
+	}
 	if (jt_read_addr_u8(JT_BLD_CRC_EN_ADDR, &value) != 0) {
 		return -1;
 	}
@@ -717,7 +737,7 @@ jt_boot(const uint8_t *data)
 	    jt_write_addr_u8(JT_BOOT_RDY_ADDR, 0x01u) != 0) {
 		return -1;
 	}
-	IOSleep(6u);
+	IOSleep(15u);
 	jt.error = -35;
 	jt.reset_state0 = 0u;
 	jt.tx_wait_ms = 0u;
@@ -735,6 +755,22 @@ jt_boot(const uint8_t *data)
 	}
 	if (jt_read_addr_u8(JT_BLD_CRC_FLAG_ADDR, &value) == 0) {
 		jt.crc_flag = value;
+	}
+	{
+		uint8_t c[4];
+
+		if (jt_read_addr(JT_ILM_CRC_ADDR, c, 4u) == 0) {
+			jt.g_ilm = jt_le32(c);
+		}
+		if (jt_read_addr(0x3F120u, c, 4u) == 0) {
+			jt.r_ilm = jt_le32(c);
+		}
+		if (jt_read_addr(JT_DLM_CRC_ADDR, c, 4u) == 0) {
+			jt.g_dlm = jt_le32(c);
+		}
+		if (jt_read_addr(0x3F124u, c, 4u) == 0) {
+			jt.r_dlm = jt_le32(c);
+		}
 	}
 	if (jt_read_addr_u8(JT_TX_AUTO_COPY_ADDR, &value) == 0) {
 		jt.tx_copy = value;
@@ -940,8 +976,27 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 		goto out;
 	}
 	jt.stage = 9u;
-	if (jt_boot(j606f_novatek_fw) != 0) {
-		goto out;
+	{
+		static const unsigned bmodes[3] = { 0u, 0u, 3u };
+		static const uint32_t bhzs[3] = {
+			9600000u, 4800000u, 4800000u
+		};
+		unsigned a;
+		int ok = -1;
+
+		jt.boot_attempts = 0u;
+		for (a = 0u; a < 3u; a++) {
+			jt.boot_attempts = a + 1u;
+			(void)geni_spi_setup(&jt_spi, bmodes[a], JT_SPI_CS);
+			(void)geni_spi_set_clock(&jt_spi, bhzs[a], jt.sclk_hz, 0u);
+			ok = jt_boot(j606f_novatek_fw);
+			if (ok == 0) {
+				break;
+			}
+		}
+		if (ok != 0) {
+			goto out;
+		}
 	}
 	jt.stage = 10u;
 	if (j606f_hid_start != NULL) {
@@ -991,7 +1046,8 @@ j606f_touch_diag(char *out, unsigned cap)
 	return (unsigned)snprintf(out, cap,
 	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
-	    " w=%u/%x/%u/%d/%u h=%d/%d/%u l=%02x%02x%02x%02x",
+	    " w=%u/%x/%u/%d/%u ba=%u rb=%x rc=%08x/%08x/%08x/%08x"
+	    " h=%d/%d/%u l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
 	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
@@ -1000,6 +1056,8 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.frames, jt.contacts, jt.px, jt.py, jt.max_x, jt.max_y,
 	    jt.read_errors,
 	    jt.wr_part, jt.wr_off, jt.wr_chunks, (int)jt.last_rc, jt.last_len,
+	    jt.boot_attempts, jt.rdback,
+	    jt.g_ilm, jt.r_ilm, jt.g_dlm, jt.r_dlm,
 	    j606f_hid_state[0], j606f_hid_state[7],
 	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
