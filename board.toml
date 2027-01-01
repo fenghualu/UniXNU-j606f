@@ -56,6 +56,9 @@ archives = [
   # unless j606f-touch=<stage> is present.
   "build-j606f-novatek.py",
   "build-j606f-hid-input.py",
+  # Panel backlight (DSI DCS 0x51 + AppleARMBacklight service); inert
+  # unless j606f-bl=<mask> is present.
+  "build-j606f-backlight.py",
   "build-j606f-ufs-block.py",
   # Original IOMobileGraphicsFamily Legacy lifecycle on the UEFI GOP
   # framebuffer with CPU presentation (NativeLegacyDisplay + board probe).
@@ -172,6 +175,8 @@ kernel_args = [
   # Novatek NT36523W touch bring-up stage (1 clocks/pins/SPI, 2 + identify,
   # 3 + event polling); 0 disables.
   "j606f-touch=3",
+  # Backlight bring-up mask (1 DSI test pulse, 2 OS service, 3 both).
+  "j606f-bl=1",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
