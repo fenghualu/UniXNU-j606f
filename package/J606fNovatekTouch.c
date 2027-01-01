@@ -489,7 +489,7 @@ out:
 void
 j606f_touch_probe(void)
 {
-	thread_t thread = nullptr;
+	thread_t thread = NULL;
 	uint32_t enabled = 0u;
 
 	if (jt_started) {
