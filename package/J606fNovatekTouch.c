@@ -423,36 +423,42 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 
 	stage = jt.enabled;
 	jt.stage = 1u;
-	if (jt_vote_clocks() != 0) {
-		goto out;
-	}
-	jt.stage = 2u;
-	jt_pins_init();
+	jt_vote = ml_io_map(JT_GCC_VOTE_PHYS, 0x1000u);
+	jt_qup = ml_io_map(JT_GCC_QUP_PHYS, 0x1000u);
+	jt_west = ml_io_map(JT_TLMM_WEST_PHYS, JT_TLMM_WEST_SIZE);
+	jt_east = ml_io_map(JT_TLMM_EAST_PHYS, JT_TLMM_EAST_SIZE);
 	jt_wrap = ml_io_map(JT_QUP_WRAP_PHYS, 0x1000u);
 	jt_se = ml_io_map(JT_SE2_PHYS, JT_SE_SIZE);
-	if (jt_wrap == 0u || jt_se == 0u) {
+	if (jt_vote == 0u || jt_qup == 0u || jt_west == 0u || jt_east == 0u ||
+	    jt_wrap == 0u || jt_se == 0u) {
 		jt.error = -60;
 		goto out;
 	}
-	if (jt_spi_init() != 0) {
+	jt.stage = 2u;
+	if (jt_vote_clocks() != 0) {
 		goto out;
 	}
 	jt.stage = 3u;
-	if (stage < 2u) {
+	jt_pins_init();
+	if (jt_spi_init() != 0) {
 		goto out;
 	}
 	jt.stage = 4u;
+	if (stage < 2u) {
+		goto out;
+	}
+	jt.stage = 5u;
 	jt.error = 0;
 	if (jt_identify(0u, jt.id_mode0, &jt.id_mode0_ok, &jt.id_retry0) != 0) {
 		jt.error = -70;
 	}
-	jt.stage = 5u;
+	jt.stage = 6u;
 	if (jt_identify(3u, jt.id_mode3, &jt.id_mode3_ok, &jt.id_retry3) != 0) {
 		if (jt.id_mode0_ok == 0u) {
 			jt.error = -71;
 		}
 	}
-	jt.stage = 6u;
+	jt.stage = 7u;
 	{
 		char line[160];
 		unsigned used = 0u;
