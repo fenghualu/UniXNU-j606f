@@ -91,9 +91,9 @@ static struct {
 	uint32_t sclk_hz;
 	uint32_t fw_rev, protocol, if_disable, hw_param0, geni_status;
 	uint32_t tx_depth;
-	uint32_t id_mode0[6], id_mode3[6];
-	uint32_t id_mode0_ok, id_mode3_ok;
-	uint32_t id_retry0, id_retry3;
+	uint32_t ids[4][6];
+	uint32_t id_ok[4], id_retry[4];
+	uint32_t rst_cfg0, rst_io0, rst_cfg1, rst_io1;
 	uint32_t irq_cfg, rst_cfg, rst_io;
 	uint32_t frames, contacts, read_errors;
 	uint8_t last[8];
@@ -216,6 +216,27 @@ jt_pins_init(void)
 	pg = jt_east + 0x1000u * JT_PIN_RST;
 	jt.rst_cfg = jt_rd32(pg, 0u);
 	jt.rst_io = jt_rd32(pg, 0x4u);
+}
+
+static void
+jt_reset_pin(void)
+{
+	vm_offset_t pg = jt_east + 0x1000u * JT_PIN_RST;
+
+	jt.rst_cfg0 = jt_rd32(pg, 0u);
+	jt.rst_io0 = jt_rd32(pg, 0x4u);
+	/* GPIO mode, output, pull-up, 8 mA; then high/low/high pulse so
+	 * either active polarity receives a rising edge.  Output value is
+	 * bit 1 of GPIO_IN_OUT on bengal. */
+	jt_wr32(pg, 0u, JT_TLMM_CFG_RST_OUT);
+	jt_wr32(pg, 0x4u, 0x2u);
+	IOSleep(12u);
+	jt_wr32(pg, 0x4u, 0x0u);
+	IOSleep(12u);
+	jt_wr32(pg, 0x4u, 0x2u);
+	IOSleep(12u);
+	jt.rst_cfg1 = jt_rd32(pg, 0u);
+	jt.rst_io1 = jt_rd32(pg, 0x4u);
 }
 
 static int
@@ -355,13 +376,17 @@ jt_id_valid(const uint32_t id[6])
 }
 
 static int
-jt_identify(unsigned mode, uint32_t id[6], uint32_t *ok, uint32_t *retry_out)
+jt_identify(unsigned slot)
 {
+	static const uint8_t probe_cs[4] = { 1u, 0u, 1u, 0u };
+	static const uint8_t probe_mode[4] = { 0u, 0u, 3u, 3u };
 	uint8_t bytes[6];
 	uint32_t attempt;
-	int rc = -1;
+	int valid = 0;
 
-	(void)geni_spi_setup(&jt_spi, mode, 1u);
+	if (geni_spi_setup(&jt_spi, probe_mode[slot], probe_cs[slot]) != 0) {
+		return -1;
+	}
 	for (attempt = 0u; attempt < 3u; attempt++) {
 		if (jt_bootloader_reset() != 0) {
 			continue;
@@ -369,18 +394,18 @@ jt_identify(unsigned mode, uint32_t id[6], uint32_t *ok, uint32_t *retry_out)
 		if (jt_read_addr(JT_CHIP_ID_ADDR, bytes, 6u) != 0) {
 			continue;
 		}
-		*ok = 1u;
+		jt.id_ok[slot] = 1u;
 		for (unsigned i = 0u; i < 6u; i++) {
-			id[i] = bytes[i];
+			jt.ids[slot][i] = bytes[i];
 		}
-		*retry_out = attempt + 1u;
-		if (jt_id_valid(id)) {
-			rc = 0;
+		jt.id_retry[slot] = attempt + 1u;
+		if (jt_id_valid(jt.ids[slot])) {
+			valid = 1;
 			break;
 		}
 		IOSleep(10u);
 	}
-	return rc;
+	return valid ? 0 : -1;
 }
 
 static void
@@ -418,6 +443,8 @@ static void
 jt_work_thread(void *arg, wait_result_t wait_result)
 {
 	uint32_t stage;
+	unsigned slot;
+	int any_ok = 0;
 	(void)arg;
 	(void)wait_result;
 
@@ -449,36 +476,37 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 	}
 	jt.stage = 5u;
 	jt.error = 0;
-	if (jt_identify(0u, jt.id_mode0, &jt.id_mode0_ok, &jt.id_retry0) != 0) {
-		jt.error = -70;
-	}
-	jt.stage = 6u;
-	if (jt_identify(3u, jt.id_mode3, &jt.id_mode3_ok, &jt.id_retry3) != 0) {
-		if (jt.id_mode0_ok == 0u) {
-			jt.error = -71;
+	jt_reset_pin();
+	for (slot = 0u; slot < 4u; slot++) {
+		if (jt_identify(slot) == 0) {
+			any_ok = 1;
+		} else if (jt.error == 0) {
+			jt.error = -70 - (int)slot;
 		}
 	}
-	jt.stage = 7u;
+	jt.stage = 6u;
 	{
-		char line[160];
+		char line[240];
 		unsigned used = 0u;
 		used += (unsigned)snprintf(line + used, sizeof(line) - used,
-		    "J606F-TOUCH bring-up id0=%02x%02x%02x%02x%02x%02x(%u,%u)",
-		    jt.id_mode0[0], jt.id_mode0[1], jt.id_mode0[2],
-		    jt.id_mode0[3], jt.id_mode0[4], jt.id_mode0[5],
-		    jt.id_mode0_ok, jt.id_retry0);
+		    "J606F-TOUCH rst=%x/%x->%x/%x id_cs1m0=%02x%02x%02x%02x%02x%02x",
+		    jt.rst_cfg0, jt.rst_io0, jt.rst_cfg1, jt.rst_io1,
+		    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
+		    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5]);
 		used += (unsigned)snprintf(line + used, sizeof(line) - used,
-		    " id3=%02x%02x%02x%02x%02x%02x(%u,%u) err=%d sclk=%u",
-		    jt.id_mode3[0], jt.id_mode3[1], jt.id_mode3[2],
-		    jt.id_mode3[3], jt.id_mode3[4], jt.id_mode3[5],
-		    jt.id_mode3_ok, jt.id_retry3, (int)jt.error,
-		    jt.sclk_hz / 1000u);
+		    " cs0m0=%02x%02x%02x%02x%02x%02x cs1m3=%02x%02x%02x%02x%02x%02x"
+		    " err=%d sclk=%u",
+		    jt.ids[1][0], jt.ids[1][1], jt.ids[1][2],
+		    jt.ids[1][3], jt.ids[1][4], jt.ids[1][5],
+		    jt.ids[2][0], jt.ids[2][1], jt.ids[2][2],
+		    jt.ids[2][3], jt.ids[2][4], jt.ids[2][5],
+		    (int)jt.error, jt.sclk_hz / 1000u);
 		IOLog("%s\n", line);
 	}
 	if (stage < 3u) {
 		goto out;
 	}
-	if (jt.id_mode0_ok == 0u && jt.id_mode3_ok == 0u) {
+	if (!any_ok) {
 		jt.stage = 7u;
 		goto out;
 	}
@@ -517,7 +545,7 @@ j606f_touch_probe(void)
 unsigned
 j606f_touch_diag(char *out, unsigned cap)
 {
-	if (out == 0 || cap < 32u) {
+	if (out == 0 || cap < 64u) {
 		return 0u;
 	}
 	if (jt.enabled == 0u) {
@@ -525,14 +553,26 @@ j606f_touch_diag(char *out, unsigned cap)
 		return 0u;
 	}
 	return (unsigned)snprintf(out, cap,
-	    "jt=%x/%x/%d id0=%02x%02x%02x%02x%02x%02x id3=%02x%02x%02x%02x%02x%02x"
-	    " g=%x/%x/%x r=%x f=%u c=%u e=%u l=%02x%02x%02x%02x",
+	    "jt=%x/%x/%d r=%x%x>%x%x"
+	    " i01=%02x%02x%02x%02x%02x%02x.%u.%u"
+	    " i00=%02x%02x%02x%02x%02x%02x.%u.%u"
+	    " i31=%02x%02x%02x%02x%02x%02x.%u.%u"
+	    " i30=%02x%02x%02x%02x%02x%02x.%u.%u"
+	    " g=%x/%x/%x f=%u c=%u e=%u",
 	    jt.enabled, jt.stage, (int)jt.error,
-	    jt.id_mode0[0], jt.id_mode0[1], jt.id_mode0[2],
-	    jt.id_mode0[3], jt.id_mode0[4], jt.id_mode0[5],
-	    jt.id_mode3[0], jt.id_mode3[1], jt.id_mode3[2],
-	    jt.id_mode3[3], jt.id_mode3[4], jt.id_mode3[5],
-	    jt.fw_rev, jt.protocol, jt.if_disable, jt.rcgrcmd,
-	    jt.frames, jt.contacts, jt.read_errors,
-	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
+	    jt.rst_cfg0, jt.rst_io0, jt.rst_cfg1, jt.rst_io1,
+	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
+	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
+	    jt.id_ok[0], jt.id_retry[0],
+	    jt.ids[1][0], jt.ids[1][1], jt.ids[1][2],
+	    jt.ids[1][3], jt.ids[1][4], jt.ids[1][5],
+	    jt.id_ok[1], jt.id_retry[1],
+	    jt.ids[2][0], jt.ids[2][1], jt.ids[2][2],
+	    jt.ids[2][3], jt.ids[2][4], jt.ids[2][5],
+	    jt.id_ok[2], jt.id_retry[2],
+	    jt.ids[3][0], jt.ids[3][1], jt.ids[3][2],
+	    jt.ids[3][3], jt.ids[3][4], jt.ids[3][5],
+	    jt.id_ok[3], jt.id_retry[3],
+	    jt.fw_rev, jt.protocol, jt.if_disable,
+	    jt.frames, jt.contacts, jt.read_errors);
 }
