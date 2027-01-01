@@ -42,6 +42,10 @@ on:
         description: "add j606f-usb-reboot=<0|1|2> rebuild restart reason (empty: none)"
         type: string
         default: ""
+      touch_stage:
+        description: "override j606f-touch=<0|1|2|3> Novatek bring-up stage (empty: board.toml)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -147,6 +151,15 @@ jobs:
           sed -i '/j606f-usb-reboot=/d' board.toml
           sed -i "/\"j606f-usb=[0-9]*\",/a\  \"j606f-usb-reboot=$USB_REBOOT\"," board.toml
           grep -n 'j606f-usb' board.toml
+
+      - name: apply touch stage
+        if: ${{ inputs.touch_stage != '' }}
+        working-directory: device
+        env:
+          TOUCH_STAGE: ${{ inputs.touch_stage }}
+        run: |
+          sed -i "s/\"j606f-touch=[0-9]*\"/\"j606f-touch=$TOUCH_STAGE\"/" board.toml
+          grep -n 'j606f-touch=' board.toml
 
       - name: build payload
         working-directory: device
