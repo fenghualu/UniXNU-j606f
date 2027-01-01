@@ -49,7 +49,7 @@ jobs:
           MOUNT="$RUNNER_TEMP/seed-mount"
           mkdir -p "$MOUNT"
           hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse \
-            -mountpoint "$MOUNT" -plist "$RAW" > "$RUNNER_TEMP/attach.plist"
+            -owners on -mountpoint "$MOUNT" -plist "$RAW" > "$RUNNER_TEMP/attach.plist"
           cleanup() { hdiutil detach "$MOUNT" -force || true; }
           trap cleanup EXIT
           PLIST="$MOUNT/mobile/Library/Preferences/com.apple.springboard.plist"
@@ -66,15 +66,15 @@ jobs:
                           'SBDisableIdleSleep': True})
           with open(path, 'wb') as f:
               plistlib.dump(content, f, fmt=plistlib.FMT_BINARY)
-          os.chown(path, st.st_uid, st.st_gid)
-          os.chmod(path, st.st_mode & 0o7777)
+          os.chown(path, 501, 501)
+          os.chmod(path, 0o644)
           with open(path, 'rb') as f:
               check = plistlib.load(f)
           print('after:', sorted(check.items()))
           if not all(check.get(k) is True for k in
                      ('SBDisableAutoDim', 'SBDontDimOrLockOnAC', 'SBDisableIdleSleep')):
               raise SystemExit('keys missing after write')
-          print('mode', oct(st.st_mode & 0o7777), 'uid', st.st_uid, 'gid', st.st_gid)
+          print('mode', oct(st.st_mode & 0o7777), 'was uid', st.st_uid, 'gid', st.st_gid)
           PY
           hdiutil detach "$MOUNT"
           trap - EXIT
