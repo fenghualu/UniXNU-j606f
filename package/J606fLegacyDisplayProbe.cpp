@@ -27,6 +27,8 @@
 #include <string.h>
 #include <stdint.h>
 extern "C" void native_keyevents_probe(void);
+extern "C" void j606f_touch_probe(void) __attribute__((weak_import));
+extern "C" unsigned j606f_touch_diag(char *, unsigned) __attribute__((weak_import));
 extern "C" char *proc_best_name(struct proc *);
 // Bound original IOSurface getters (see scripts/build-gta4l-legacy-display.py).
 // The diagnostic reads them on the accepted request's surface, before the
@@ -790,6 +792,7 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(lastOpenFailureValid)at=diagAppendf(out,cap,at," fo=%d:%.8s:%u:%03x",lastOpenFailure.pid,
         lastOpenFailure.name[0]?lastOpenFailure.name:"?",lastOpenFailure.type,diagStatus((uint32_t)lastOpenFailure.status));
     if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",diagCount(recordOverflow(openAttempts,kOpenRecords)));
+    if(j606f_touch_diag){char jtbuf[200];unsigned jtn=j606f_touch_diag(jtbuf,sizeof jtbuf);if(jtn)at=diagAppendf(out,cap,at," %s",jtbuf);}
     return at;
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {
@@ -1103,7 +1106,12 @@ static void j606f_state_watch_thread(void *,wait_result_t) {
         diag,nproc,procs);
 }
 static bool watchStarted;
+static bool touchStarted;
 void native_legacy_display_late_probe(void) {
+    if(!touchStarted) {
+        touchStarted=true;
+        if(j606f_touch_probe)j606f_touch_probe();
+    }
     if(!watchStarted) {
         watchStarted=true;int seconds=0;
         if(PE_parse_boot_argn("j606f-state-watch",&seconds,sizeof(seconds))&&seconds>0) {

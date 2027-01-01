@@ -52,6 +52,9 @@ archives = [
   "build-j606f-ufs-probe.py",
   # SM6115 DWC3/QUSB2 USB CDC-ACM debug console (host COM port).
   "build-j606f-usb.py",
+  # Novatek NT36523W touch bring-up (QUP0 SE2 CS1, GENI SPI); inert
+  # unless j606f-touch=<stage> is present.
+  "build-j606f-novatek.py",
   "build-j606f-ufs-block.py",
   # Original IOMobileGraphicsFamily Legacy lifecycle on the UEFI GOP
   # framebuffer with CPU presentation (NativeLegacyDisplay + board probe).
@@ -165,6 +168,9 @@ kernel_args = [
   "j606f-skip-rootauth=1",
   # SM6115 USB debug console (CDC-ACM, host COM port; 15 = audit+PHY+DWC3+enum).
   "j606f-usb=15",
+  # Novatek NT36523W touch bring-up stage (1 clocks/pins/SPI, 2 + identify,
+  # 3 + event polling); 0 disables.
+  "j606f-touch=2",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
