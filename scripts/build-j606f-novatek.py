@@ -95,6 +95,28 @@ for source in sources:
     subprocess.run(arguments, cwd=record['directory'], check=True)
     objects.append(obj)
 
+# Embed the controller firmware (package/novatek_ts_fw.bin) as an assembly
+# .incbin object so the archive carries the host-download image.
+fw_bin = DEVICE / 'package' / 'novatek_ts_fw.bin'
+if not fw_bin.is_file():
+    raise SystemExit(f'missing touch firmware: {fw_bin}')
+fw_s = OUT / 'J606fNovatekFw.S'
+fw_s.write_text(
+    '\t.section __DATA,__const\n'
+    '\t.p2align 4\n'
+    '\t.globl _j606f_novatek_fw\n'
+    '_j606f_novatek_fw://n'
+    '\t.incbin "' + str(fw_bin.resolve()).replace('\\', '/') + '"\n'
+    '\t.p2align 3\n'
+    '\t.globl _j606f_novatek_fw_len\n'
+    '_j606f_novatek_fw_len://n'
+    '\t.quad ' + str(fw_bin.stat().st_size) + '\n')
+fw_o = OUT / 'J606fNovatekFw.o'
+subprocess.run(tool_command('clang', '-arch', 'arm64', '-mkernel',
+                            '-miphoneos-version-min=17.0', '-c',
+                            str(fw_s), '-o', str(fw_o)), check=True)
+objects.append(fw_o)
+
 ARCHIVE.unlink(missing_ok=True)
 subprocess.run(tool_command('ar', 'rcs', str(ARCHIVE),
                             *[str(p) for p in objects]), check=True)

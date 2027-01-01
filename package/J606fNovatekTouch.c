@@ -1,29 +1,25 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 /*
- * j606f Novatek NT36523W touch bring-up probe.
+ * j606f Novatek NT36523W touch driver probe.
  *
  * Hardware facts (live ZUI 14 DT, j606f-uefi-windows windrv/touch):
  *   QUP0 SE2 host SPI master at 0x04A88000, QUP wrapper at 0x04AC0000,
- *   chip select 1 (novatek@1 on spi@4a88000), SPI pins gpio6/7/71 (data/clk)
- *   and gpio80 (chip select) on the TLMM WEST tile as function qup2 at 6 mA,
- *   interrupt gpio86 (WEST), reset gpio54 (EAST), 9.6 MHz max, no spi-cpha so
- *   mode 0.  GCC: vote register 0x0147900C bits 6/7/8/9/12 (m_ahb/s_ahb/core/
- *   core_2x/se2), SE2 root clock 0x0141F3A4 CBCR, 0x0141F3A8 CMD, 0x0141F3AC
- *   CFG.
+ *   GPIO pins gpio6/7/71/80 on the TLMM WEST tile as function qup2 at 6 mA,
+ *   interrupt gpio86 (WEST), reset gpio54 (EAST), 9.6 MHz max, mode 0.
+ *   GCC: vote register 0x0147900C bits 6/7/8/9/12, SE2 root clock 0x0141F3A4
+ *   CBCR, 0x0141F3A8 CMD, 0x0141F3AC CFG.
  *
- * Protocol: the NT36523 page protocol.  A 0xFF write selects the page with two
- * bytes ((addr >> 15) and (addr >> 7)), a command byte carries bit 7 for
- * writes and bit 7 clear for reads, and read data follows one dummy byte.
- * Chip id at 0x3F004 (six bytes; first byte 0x20/0x0C/0x0B/0x0A/0xFF, last
- * three 0x23 0x65 0x03).  The stock driver downloads "novatek_ts_fw.bin" at
- * every resume through the bootloader (software reset at 0x3F0FE <- 0x69,
- * SPI fast read disabled at 0x3F310 <- 0x00).
+ * The NT36523W this board mounts answers on chip select 0 (CS0, mode 0);
+ * the CS1 node in the stock DT returns 0xff.  Its firmware is host
+ * downloaded: after bootloader reset the driver writes the ILM, DLM and the
+ * two header partitions from "novatek_ts_fw.bin" and releases the boot
+ * ready bit; the controller then reports reset state 0xA0..0xAF and publishes
+ * 65-byte event frames at page 0x2FE00.
  *
  * Stage boot argument j606f-touch=<n> (0/absent: inert):
  *   1  map and vote clocks, configure pins, bring up GENI SPI
- *   2  + identify the controller in mode 0 and mode 3 (bootloader reset +
- *      chip id), record where it stopped
- *   3  + poll the 65-byte event frame (page 0x2FE00, read 0x00)
+ *   2  + identify the controller (reset pulse, chip id, 4 CS/mode combos)
+ *   3  + download the firmware blob, boot it, poll the event buffer
  */
 #include <sys/types.h>
 #include <pexpert/pexpert.h>
@@ -44,6 +40,11 @@ extern kern_return_t kernel_thread_start(thread_continue_t continuation,
     void *parameter, thread_t *new_thread);
 extern void thread_deallocate(thread_t thread);
 extern void thread_terminate(thread_t thread) __attribute__((noreturn));
+
+/* Embedded firmware image (package/novatek_ts_fw.bin, linked by
+ * scripts/build-j606f-novatek.py). */
+extern const unsigned char j606f_novatek_fw[];
+extern const unsigned long j606f_novatek_fw_len;
 
 #define JT_ARG "j606f-touch"
 
@@ -69,19 +70,50 @@ static const uint32_t jt_spi_pins[4] = { 6u, 7u, 71u, 80u };
 #define JT_PIN_RST 54u
 #define JT_TLMM_CFG_QUP2 0x84u   /* mux qup2 (1) << 2, drive 6 mA (2) << 6 */
 #define JT_TLMM_CFG_IRQ  0xC3u   /* mux gpio, pull-up (3), drive 8 mA (3) */
-#define JT_TLMM_CFG_RST_OUT 0x2C3u /* gpio, pull-up, drive 8 mA, output enable (1 << 9) */
-#define JT_TLMM_INT_CFG_FALL_RAW 0x1Au /* falling edge (2 << 2), polarity (1 << 1), raw latch (1 << 4) */
+#define JT_TLMM_CFG_RST_OUT 0x2C3u /* gpio, pull-up, drive 8 mA, output enable */
+#define JT_TLMM_INT_CFG_FALL_RAW 0x1Au /* falling edge, polarity, raw latch */
 
 #define JT_SPI_HZ 9600000u
+#define JT_SPI_MODE 0u
+#define JT_SPI_CS 0u
 
 /* NT36523 page protocol and map. */
 #define JT_REG_PAGE 0xFFu
-#define JT_PAGE_CHUNK 64u
+#define JT_PAGE_CHUNK 256u
 #define JT_CHIP_ID_ADDR 0x3F004u
 #define JT_SWRST_N8_ADDR 0x3F0FEu
 #define JT_SPI_RD_FAST_ADDR 0x3F310u
 #define JT_EVENT_BUF_ADDR 0x2FE00u
 #define JT_FRAME_LEN 65u
+
+/* Host-download mapping (NT36523_memory_map in the vendor driver). */
+#define JT_BOOT_RDY_ADDR 0x3F10Du
+#define JT_TX_AUTO_COPY_ADDR 0x3F7E8u
+#define JT_SPI_DMA_TX_ADDR 0x3F7F1u
+#define JT_BLD_CRC_EN_ADDR 0x3F30Eu
+#define JT_BLD_CRC_FLAG_ADDR 0x3F133u
+#define JT_ILM_DES_ADDR 0x3F128u
+#define JT_ILM_LEN_ADDR 0x3F118u
+#define JT_ILM_CRC_ADDR 0x3F100u
+#define JT_DLM_DES_ADDR 0x3F12Cu
+#define JT_DLM_LEN_ADDR 0x3F130u
+#define JT_DLM_CRC_ADDR 0x3F104u
+#define JT_EVENT_RESET_COMPLETE 0x60u
+#define JT_EVENT_HOST_CMD 0x50u
+#define JT_EVENT_FWINFO 0x78u
+#define JT_CMD_FW_CRC_ENABLE 0xAEu
+#define JT_RESET_STATE_INIT 0xA0u
+#define JT_RESET_STATE_MAX 0xAFu
+#define JT_FLASH_SECTOR 4096u
+#define JT_FW_HEADER_MIN 0x30u
+#define JT_FW_MAX_PARTITIONS 32u
+
+struct jt_bin {
+	uint32_t bin;
+	uint32_t sram;
+	uint32_t size;
+	uint32_t crc;
+};
 
 static struct {
 	uint32_t enabled;
@@ -95,10 +127,14 @@ static struct {
 	uint32_t id_ok[4], id_retry[4];
 	uint32_t rst_cfg0, rst_io0, rst_cfg1, rst_io1;
 	uint32_t irq_cfg, rst_cfg, rst_io;
-	uint32_t frames, contacts, read_errors;
+	uint32_t parts, cascade;
+	uint32_t fw_ok, fw_ver, max_x, max_y, reset_state0, crc_flag;
+	uint32_t tx_copy, tx_dma, tx_wait_ms;
+	uint32_t frames, contacts, read_errors, px, py;
 	uint8_t last[8];
 } jt;
 
+static struct jt_bin jt_bin[JT_FW_MAX_PARTITIONS];
 static vm_offset_t jt_vote, jt_qup, jt_west, jt_east, jt_wrap, jt_se;
 static struct geni_spi jt_spi;
 static bool jt_started;
@@ -274,7 +310,7 @@ jt_spi_init(void)
 			return -1;
 		}
 	}
-	rc = geni_spi_setup(&jt_spi, 0u, 1u);
+	rc = geni_spi_setup(&jt_spi, JT_SPI_MODE, JT_SPI_CS);
 	if (rc != 0) {
 		jt.error = -40 + rc;
 		return -1;
@@ -336,6 +372,21 @@ jt_set_page(uint32_t addr)
 }
 
 static int
+jt_write_addr(uint32_t addr, const uint8_t *data, uint32_t len)
+{
+	if (jt_set_page(addr) != 0) {
+		return -1;
+	}
+	return jt_spi_write((uint8_t)(addr & 0x7Fu), data, len);
+}
+
+static int
+jt_write_addr_u8(uint32_t addr, uint8_t value)
+{
+	return jt_write_addr(addr, &value, 1u);
+}
+
+static int
 jt_read_addr(uint32_t addr, uint8_t *data, uint32_t len)
 {
 	if (jt_set_page(addr) != 0) {
@@ -345,14 +396,9 @@ jt_read_addr(uint32_t addr, uint8_t *data, uint32_t len)
 }
 
 static int
-jt_write_addr_u8(uint32_t addr, uint8_t value)
+jt_read_addr_u8(uint32_t addr, uint8_t *value)
 {
-	uint8_t data = value;
-
-	if (jt_set_page(addr) != 0) {
-		return -1;
-	}
-	return jt_spi_write((uint8_t)(addr & 0x7Fu), &data, 1u);
+	return jt_read_addr(addr, value, 1u);
 }
 
 static int
@@ -378,8 +424,8 @@ jt_id_valid(const uint32_t id[6])
 static int
 jt_identify(unsigned slot)
 {
-	static const uint8_t probe_cs[4] = { 1u, 0u, 1u, 0u };
-	static const uint8_t probe_mode[4] = { 0u, 0u, 3u, 3u };
+	static const uint8_t probe_cs[4] = { 0u, 0u, 1u, 1u };
+	static const uint8_t probe_mode[4] = { 0u, 3u, 0u, 3u };
 	uint8_t bytes[6];
 	uint32_t attempt;
 	int valid = 0;
@@ -408,6 +454,292 @@ jt_identify(unsigned slot)
 	return valid ? 0 : -1;
 }
 
+/* Firmware package parsing and host download (NT36523, hw_crc path). */
+static uint32_t
+jt_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	    ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t
+jt_image_bytes(const uint8_t *data, uint32_t size)
+{
+	uint32_t sectors = size / JT_FLASH_SECTOR;
+
+	while (sectors > 0u) {
+		const uint8_t *flag = data + sectors * JT_FLASH_SECTOR - 3u;
+
+		if ((flag[0] == 'N' && flag[1] == 'V' && flag[2] == 'T') ||
+		    (flag[0] == 'M' && flag[1] == 'O' && flag[2] == 'D')) {
+			return sectors * JT_FLASH_SECTOR;
+		}
+		sectors--;
+	}
+	return 0u;
+}
+
+static int
+jt_parse_blob(const uint8_t *data, uint32_t size)
+{
+	uint32_t need, base, end, info = 0u, ovly, parts, pos, index;
+	uint32_t found_header = 0u;
+
+	need = jt_image_bytes(data, size);
+	if (need == 0u) {
+		return -1;
+	}
+	base = need - JT_FLASH_SECTOR;
+	if ((uint8_t)(data[base] + data[base + 1u]) != 0xFFu) {
+		return -1;
+	}
+	end = jt_le32(data);
+	if (end < JT_FW_HEADER_MIN || end > need) {
+		return -1;
+	}
+	jt.cascade = (data[0x20u] & 0x02u) ? 1u : 0u;
+	if (jt.cascade != 0u) {
+		for (pos = 0x30u; pos < end / 2u; pos += 0x10u) {
+			info++;
+		}
+		info++;
+	} else {
+		for (pos = 0x30u; pos < end; pos += 0x10u) {
+			info++;
+		}
+	}
+	ovly = (data[0x28u] & 0x10u) ? (data[0x28u] & 0x0Fu) : 0u;
+	parts = 2u + info + ovly;
+	if (parts > JT_FW_MAX_PARTITIONS) {
+		return -1;
+	}
+	memset(jt_bin, 0, sizeof(jt_bin));
+	for (index = 0u; index < 2u; index++) {
+		jt_bin[index].bin = jt_le32(data + index * 12u);
+		jt_bin[index].sram = jt_le32(data + 4u + index * 12u);
+		jt_bin[index].size = jt_le32(data + 8u + index * 12u);
+		jt_bin[index].crc = jt_le32(data + 0x18u + index * 4u);
+	}
+	pos = 0u;
+	for (index = 2u; index < 2u + info; index++) {
+		if (found_header == 0u) {
+			pos = 0x30u + 0x10u * (index - 2u);
+		} else if (jt.cascade != 0u) {
+			pos = end - 0x10u;
+		}
+		jt_bin[index].sram = jt_le32(data + pos);
+		jt_bin[index].size = jt_le32(data + pos + 4u);
+		jt_bin[index].bin = jt_le32(data + pos + 8u);
+		jt_bin[index].crc = jt_le32(data + pos + 12u);
+		if ((jt_bin[index].bin < end) && (jt_bin[index].size != 0u)) {
+			found_header = 1u;
+		}
+	}
+	for (index = 2u + info; index < parts; index++) {
+		uint32_t n = index - 2u - info;
+		uint32_t at = jt_bin[1].bin + 0x10u * n;
+
+		if (at + 16u > need) {
+			return -1;
+		}
+		jt_bin[index].sram = jt_le32(data + at);
+		jt_bin[index].size = jt_le32(data + at + 4u);
+		jt_bin[index].bin = jt_le32(data + at + 8u);
+		jt_bin[index].crc = jt_le32(data + at + 12u);
+	}
+	for (index = 0u; index < parts; index++) {
+		if ((jt_bin[index].bin > need) ||
+		    (jt_bin[index].size > need - jt_bin[index].bin)) {
+			return -1;
+		}
+	}
+	jt.parts = parts;
+	return 0;
+}
+
+static int
+jt_write_sram(const struct jt_bin *part, const uint8_t *data)
+{
+	uint32_t offset = 0u;
+	static uint8_t chunk[JT_PAGE_CHUNK];
+
+	/* The controller checksums size+1 bytes; that trailing byte comes from
+	 * the image, as the vendor driver writes it. */
+	while (offset <= part->size) {
+		uint32_t left = part->size + 1u - offset;
+		uint32_t take = (left > JT_PAGE_CHUNK) ? JT_PAGE_CHUNK : left;
+
+		memset(chunk, 0, sizeof(chunk));
+		memcpy(chunk, data + part->bin + offset, take);
+		if (jt_write_addr(part->sram + offset, chunk, take) != 0) {
+			return -1;
+		}
+		offset += take;
+	}
+	return 0;
+}
+
+static int
+jt_set_crc_bank(uint32_t des, uint32_t len_reg, uint32_t sum_reg,
+    const struct jt_bin *part)
+{
+	uint8_t buf[4];
+
+	buf[0] = (uint8_t)part->sram;
+	buf[1] = (uint8_t)(part->sram >> 8);
+	buf[2] = (uint8_t)(part->sram >> 16);
+	if (jt_write_addr(des, buf, 3u) != 0) {
+		return -1;
+	}
+	buf[0] = (uint8_t)part->size;
+	buf[1] = (uint8_t)(part->size >> 8);
+	buf[2] = (uint8_t)((part->size >> 16) & 0x01u);
+	if (jt_write_addr(len_reg, buf, 3u) != 0) {
+		return -1;
+	}
+	buf[0] = (uint8_t)part->crc;
+	buf[1] = (uint8_t)(part->crc >> 8);
+	buf[2] = (uint8_t)(part->crc >> 16);
+	buf[3] = (uint8_t)(part->crc >> 24);
+	return jt_write_addr(sum_reg, buf, 4u);
+}
+
+static int
+jt_wait_dma_tx(void)
+{
+	uint32_t at;
+	uint8_t value;
+
+	for (at = 0u; at < 200u; at++) {
+		if (jt_read_addr_u8(JT_SPI_DMA_TX_ADDR, &value) != 0) {
+			return -1;
+		}
+		if (value == 0u) {
+			return 0;
+		}
+		IOSleep(1u);
+	}
+	return -1;
+}
+
+static int
+jt_boot(const uint8_t *data)
+{
+	uint32_t index;
+	uint32_t at;
+	uint8_t value;
+	uint8_t state[5];
+	uint8_t fw[2];
+
+	jt.error = -31;
+	geni_spi_setup(&jt_spi, JT_SPI_MODE, JT_SPI_CS);
+	if (jt_bootloader_reset() != 0) {
+		return -1;
+	}
+	jt.error = -32;
+	if (jt_set_crc_bank(JT_ILM_DES_ADDR, JT_ILM_LEN_ADDR,
+	    JT_ILM_CRC_ADDR, &jt_bin[0]) != 0 ||
+	    jt_set_crc_bank(JT_DLM_DES_ADDR, JT_DLM_LEN_ADDR,
+	    JT_DLM_CRC_ADDR, &jt_bin[1]) != 0) {
+		return -1;
+	}
+	if (jt.cascade != 0u) {
+		if (jt_write_addr_u8(JT_TX_AUTO_COPY_ADDR, 0x69u) != 0) {
+			return -1;
+		}
+	}
+	jt.error = -33;
+	for (index = 0u; index < jt.parts; index++) {
+		if (jt_bin[index].size == 0u) {
+			continue;
+		}
+		if (jt_write_sram(&jt_bin[index], data) != 0) {
+			return -1;
+		}
+	}
+	if (jt.cascade != 0u && jt_wait_dma_tx() != 0) {
+		return -1;
+	}
+	jt.error = -34;
+	if (jt_read_addr_u8(JT_BLD_CRC_EN_ADDR, &value) != 0) {
+		return -1;
+	}
+	value |= 0x80u;
+	if (jt_write_addr_u8(JT_BLD_CRC_EN_ADDR, value) != 0) {
+		return -1;
+	}
+	if (jt_write_addr_u8(JT_EVENT_BUF_ADDR | JT_EVENT_RESET_COMPLETE,
+	    0x00u) != 0 ||
+	    jt_write_addr_u8(JT_EVENT_BUF_ADDR | JT_EVENT_HOST_CMD,
+	    JT_CMD_FW_CRC_ENABLE) != 0 ||
+	    jt_write_addr_u8(JT_BOOT_RDY_ADDR, 0x01u) != 0) {
+		return -1;
+	}
+	IOSleep(6u);
+	jt.error = -35;
+	jt.reset_state0 = 0u;
+	jt.tx_wait_ms = 0u;
+	for (at = 0u; at < 50u; at++) {
+		if (jt_read_addr(JT_EVENT_BUF_ADDR | JT_EVENT_RESET_COMPLETE,
+		    state, sizeof(state)) == 0) {
+			jt.reset_state0 = state[0];
+			if (state[0] >= JT_RESET_STATE_INIT &&
+			    state[0] <= JT_RESET_STATE_MAX) {
+				break;
+			}
+		}
+		IOSleep(10u);
+		jt.tx_wait_ms += 10u;
+	}
+	if (jt_read_addr_u8(JT_BLD_CRC_FLAG_ADDR, &value) == 0) {
+		jt.crc_flag = value;
+	}
+	if (jt_read_addr_u8(JT_TX_AUTO_COPY_ADDR, &value) == 0) {
+		jt.tx_copy = value;
+	}
+	if (jt_read_addr_u8(JT_SPI_DMA_TX_ADDR, &value) == 0) {
+		jt.tx_dma = value;
+	}
+	if (jt_read_addr(JT_EVENT_BUF_ADDR | JT_EVENT_FWINFO, fw,
+	    sizeof(fw)) == 0 && (uint8_t)(fw[0] + fw[1]) == 0xFFu) {
+		jt.fw_ok = 1u;
+		jt.fw_ver = fw[0];
+	}
+	if (jt.reset_state0 < JT_RESET_STATE_INIT ||
+	    jt.reset_state0 > JT_RESET_STATE_MAX) {
+		jt.error = -36;
+		return -1;
+	}
+	jt.error = -37;
+	{
+		uint8_t info[38];
+		uint32_t tries;
+
+		for (tries = 0u; tries < 4u; tries++) {
+			if (jt_read_addr(JT_EVENT_BUF_ADDR | JT_EVENT_FWINFO,
+			    info, sizeof(info)) != 0) {
+				return -1;
+			}
+			if ((uint8_t)(info[0] + info[1]) == 0xFFu) {
+				jt.fw_ver = info[0];
+				jt.max_x = ((uint32_t)info[4] << 8) | info[5];
+				jt.max_y = ((uint32_t)info[6] << 8) | info[7];
+				break;
+			}
+			IOSleep(10u);
+		}
+	}
+	if (jt.max_x == 0u || jt.max_y == 0u) {
+		jt.max_x = 1200u;
+		jt.max_y = 2000u;
+	}
+	if (jt_set_page(JT_EVENT_BUF_ADDR) != 0) {
+		return -1;
+	}
+	jt.error = 0;
+	return 0;
+}
+
 static void
 jt_poll_frames_once(void)
 {
@@ -418,7 +750,6 @@ jt_poll_frames_once(void)
 		jt.read_errors++;
 		return;
 	}
-	/* After the page select the frame is the read at index 0x00. */
 	if (jt_spi_read(0x00u, frame, JT_FRAME_LEN) != 0) {
 		jt.read_errors++;
 		return;
@@ -427,13 +758,19 @@ jt_poll_frames_once(void)
 	for (i = 0u; i < 8u; i++) {
 		jt.last[i] = frame[i];
 	}
-	/* 10 points x 6 bytes: id/status word, x hi/lo, y hi/lo. */
+	/* 10 points x 6 bytes after the header byte: id/status, x hi/lo,
+	 * y hi/lo. */
 	count = 0u;
 	for (i = 0u; i < 10u; i++) {
 		const uint8_t *p = &frame[1u + i * 6u];
 		uint32_t status = p[0] & 0x07u;
+
 		if (status == 0x01u || status == 0x02u) {
 			count++;
+			if (count == 1u) {
+				jt.px = ((uint32_t)p[1] << 4) | (p[3] >> 4);
+				jt.py = ((uint32_t)p[2] << 4) | (p[3] & 0x0Fu);
+			}
 		}
 	}
 	jt.contacts = count;
@@ -485,24 +822,6 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 		}
 	}
 	jt.stage = 6u;
-	{
-		char line[240];
-		unsigned used = 0u;
-		used += (unsigned)snprintf(line + used, sizeof(line) - used,
-		    "J606F-TOUCH rst=%x/%x->%x/%x id_cs1m0=%02x%02x%02x%02x%02x%02x",
-		    jt.rst_cfg0, jt.rst_io0, jt.rst_cfg1, jt.rst_io1,
-		    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
-		    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5]);
-		used += (unsigned)snprintf(line + used, sizeof(line) - used,
-		    " cs0m0=%02x%02x%02x%02x%02x%02x cs1m3=%02x%02x%02x%02x%02x%02x"
-		    " err=%d sclk=%u",
-		    jt.ids[1][0], jt.ids[1][1], jt.ids[1][2],
-		    jt.ids[1][3], jt.ids[1][4], jt.ids[1][5],
-		    jt.ids[2][0], jt.ids[2][1], jt.ids[2][2],
-		    jt.ids[2][3], jt.ids[2][4], jt.ids[2][5],
-		    (int)jt.error, jt.sclk_hz / 1000u);
-		IOLog("%s\n", line);
-	}
 	if (stage < 3u) {
 		goto out;
 	}
@@ -511,6 +830,16 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 		goto out;
 	}
 	jt.stage = 8u;
+	jt.error = 0;
+	if (jt_parse_blob(j606f_novatek_fw, (uint32_t)j606f_novatek_fw_len) != 0) {
+		jt.error = -80;
+		goto out;
+	}
+	jt.stage = 9u;
+	if (jt_boot(j606f_novatek_fw) != 0) {
+		goto out;
+	}
+	jt.stage = 10u;
 	for (;;) {
 		jt_poll_frames_once();
 		IOSleep(16u);
@@ -553,26 +882,15 @@ j606f_touch_diag(char *out, unsigned cap)
 		return 0u;
 	}
 	return (unsigned)snprintf(out, cap,
-	    "jt=%x/%x/%d r=%x%x>%x%x"
-	    " i01=%02x%02x%02x%02x%02x%02x.%u.%u"
-	    " i00=%02x%02x%02x%02x%02x%02x.%u.%u"
-	    " i31=%02x%02x%02x%02x%02x%02x.%u.%u"
-	    " i30=%02x%02x%02x%02x%02x%02x.%u.%u"
-	    " g=%x/%x/%x f=%u c=%u e=%u",
+	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
+	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
+	    " l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
-	    jt.rst_cfg0, jt.rst_io0, jt.rst_cfg1, jt.rst_io1,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
 	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
-	    jt.id_ok[0], jt.id_retry[0],
-	    jt.ids[1][0], jt.ids[1][1], jt.ids[1][2],
-	    jt.ids[1][3], jt.ids[1][4], jt.ids[1][5],
-	    jt.id_ok[1], jt.id_retry[1],
-	    jt.ids[2][0], jt.ids[2][1], jt.ids[2][2],
-	    jt.ids[2][3], jt.ids[2][4], jt.ids[2][5],
-	    jt.id_ok[2], jt.id_retry[2],
-	    jt.ids[3][0], jt.ids[3][1], jt.ids[3][2],
-	    jt.ids[3][3], jt.ids[3][4], jt.ids[3][5],
-	    jt.id_ok[3], jt.id_retry[3],
-	    jt.fw_rev, jt.protocol, jt.if_disable,
-	    jt.frames, jt.contacts, jt.read_errors);
+	    jt.fw_ver, jt.fw_ok, jt.reset_state0, jt.crc_flag,
+	    jt.tx_copy, jt.tx_dma, jt.parts, jt.cascade,
+	    jt.frames, jt.contacts, jt.px, jt.py, jt.max_x, jt.max_y,
+	    jt.read_errors,
+	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
 }
