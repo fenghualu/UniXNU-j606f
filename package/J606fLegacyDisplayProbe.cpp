@@ -24,6 +24,7 @@
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 #include <stdarg.h>
+#include <string.h>
 #include <stdint.h>
 extern "C" void native_keyevents_probe(void);
 extern "C" char *proc_best_name(struct proc *);
@@ -607,6 +608,8 @@ static void selectorTotals(uint32_t selector,uint32_t &calls,uint32_t &errors,ui
         if(entered>returned)inflight+=entered-returned;
     }
 }
+extern "C" proc_t proc_find(int);
+extern "C" int proc_rele(proc_t);
 extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(!out || !cap)return 0;
     out[0]=0;unsigned at=0;
@@ -632,6 +635,48 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
         at=diagAppendf(out,cap,at," x%x/%llu/%u",(unsigned)native_legacy_transfer_status,
             (unsigned long long)native_legacy_transfer_bytes,native_legacy_retirement_calls);
     at=diagAppendf(out,cap,at," c=%u/%u n=%u",diagCount(openAttempts),diagCount(openFailures),clients);
+    // Live scanout content: nonzero 32-bit pixels, total words, FNV hash and
+    // first nonzero pixel value.  All zero means the compositor presented a
+    // black frame into the GOP buffer.
+    if(native_legacy_gop_virtual && native_legacy_gop_bytes) {
+        const volatile uint32_t *px=(const volatile uint32_t *)native_legacy_gop_virtual;
+        uint64_t words=native_legacy_gop_bytes/4u;
+        if(words>4000000u)words=4000000u;
+        uint32_t nz=0,h=2166136261u,first=0;
+        for(uint64_t i=0;i<words;i++) {
+            uint32_t v=px[i];
+            if(v) {
+                ++nz; h^=v; h*=16777619u;
+                if(!first)first=v;
+            }
+        }
+        at=diagAppendf(out,cap,at," fb=%x/%x/%08x/%08x",nz,(unsigned)words,h,first);
+    }
+    // Compact census of the boot and display services (pid included).
+    {
+        int total=0; char names[96]; unsigned nat=0; names[0]=0;
+        for(int pid=1;pid<=512;pid++) {
+            proc_t p=proc_find(pid);
+            if(!p)continue;
+            ++total;
+            const char *name=proc_best_name(p);
+            const char *tag=nullptr;
+            if(name) {
+                if(!strcmp(name,"backboardd"))tag="bb";
+                else if(!strcmp(name,"SpringBoard"))tag="sb";
+                else if(!strcmp(name,"runningboardd"))tag="rb";
+                else if(!strcmp(name,"keybagd"))tag="kb";
+                else if(!strcmp(name,"MobileGestalt"))tag="mg";
+                else if(!strcmp(name,"logd"))tag="lg";
+            }
+            if(tag && nat+12<sizeof(names)) {
+                int n=snprintf(names+nat,sizeof(names)-nat,"%s%s%d",nat?",":"",tag,pid);
+                if(n>0&&nat+(unsigned)n<sizeof(names))nat+=(unsigned)n;
+            }
+            proc_rele(p);
+        }
+        at=diagAppendf(out,cap,at," ps=%d:%s",total,names);
+    }
     // CPU copy timing in microseconds: frames, last, maximum, mean. The raw
     // counter is cntpct_el0; cntfrq_el0 converts it at panic time.
     if(native_legacy_copy_n) {
