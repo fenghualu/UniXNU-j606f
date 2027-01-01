@@ -1210,10 +1210,41 @@ j606f_psci_reset(void)
 	}
 }
 
+/* 0 = plain PSCI reset, 1 = Qualcomm restart-reason bootloader
+ * (0x77665500), 2 = restart-reason recovery (0x77665502). Selected by the
+ * j606f-usb-reboot boot argument so the host can return the board to the
+ * UEFI fastboot path without the physical Power+Volume-Down key chord. */
+#define USB_IMEM_BASE 0x0c125000u
+#define USB_IMEM_SIZE 0x00001000u
+#define USB_IMEM_RESTART_OFF 0x65cu
+#define USB_RESTART_BOOTLOADER 0x77665500u
+#define USB_RESTART_RECOVERY 0x77665502u
+static int usb_reboot_mode;
+
 static int
 j606f_reset_recovery(void)
 {
-	USB_LOG("psci system reset requested");
+	uint32_t reason = 0;
+
+	if (usb_reboot_mode == 1) {
+		reason = USB_RESTART_BOOTLOADER;
+	} else if (usb_reboot_mode == 2) {
+		reason = USB_RESTART_RECOVERY;
+	}
+	USB_LOG("psci system reset requested mode=%d reason=%08x",
+	    usb_reboot_mode, reason);
+	if (reason != 0u) {
+		uintptr_t imem = (uintptr_t)ml_io_map(USB_IMEM_BASE,
+		    USB_IMEM_SIZE);
+		if (imem != 0u) {
+			usb_write32(imem, USB_IMEM_RESTART_OFF, reason);
+			__asm__ volatile("dsb sy" ::: "memory");
+			USB_LOG("imem restart=%08x",
+			    usb_read32(imem, USB_IMEM_RESTART_OFF));
+		} else {
+			USB_LOG("imem map fail");
+		}
+	}
 	j606f_psci_reset();
 	return 0;
 }
@@ -1247,7 +1278,11 @@ usb_thread(void *arg, wait_result_t wait_result)
 	usb_step_limit = 99;
 	(void)PE_parse_boot_argn("j606f-usb-step", &usb_step_limit,
 	    sizeof(usb_step_limit));
-	USB_LOG("step limit=%d", usb_step_limit);
+	usb_reboot_mode = 0;
+	(void)PE_parse_boot_argn("j606f-usb-reboot", &usb_reboot_mode,
+	    sizeof(usb_reboot_mode));
+	USB_LOG("step limit=%d reboot mode=%d", usb_step_limit,
+	    usb_reboot_mode);
 	if (return_seconds != 0u) {
 		thread_t return_thread = 0;
 

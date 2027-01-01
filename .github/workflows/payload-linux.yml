@@ -38,6 +38,10 @@ on:
         description: "add j606f-usb-step=<n> DWC3 sub-step gate (empty: all)"
         type: string
         default: ""
+      usb_reboot:
+        description: "add j606f-usb-reboot=<0|1|2> rebuild restart reason (empty: none)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -132,6 +136,16 @@ jobs:
         run: |
           sed -i '/j606f-usb-step=/d' board.toml
           sed -i "/\"j606f-usb=[0-9]*\",/a\  \"j606f-usb-step=$USB_STEP\"," board.toml
+          grep -n 'j606f-usb' board.toml
+
+      - name: apply usb reboot reason
+        if: ${{ inputs.usb_reboot != '' }}
+        working-directory: device
+        env:
+          USB_REBOOT: ${{ inputs.usb_reboot }}
+        run: |
+          sed -i '/j606f-usb-reboot=/d' board.toml
+          sed -i "/\"j606f-usb=[0-9]*\",/a\  \"j606f-usb-reboot=$USB_REBOOT\"," board.toml
           grep -n 'j606f-usb' board.toml
 
       - name: build payload
