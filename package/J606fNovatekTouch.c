@@ -82,7 +82,7 @@ static const uint32_t jt_spi_pins[4] = { 6u, 7u, 71u, 80u };
 
 /* NT36523 page protocol and map. */
 #define JT_REG_PAGE 0xFFu
-#define JT_PAGE_CHUNK 256u
+#define JT_PAGE_CHUNK 63u
 #define JT_CHIP_ID_ADDR 0x3F004u
 #define JT_SWRST_N8_ADDR 0x3F0FEu
 #define JT_SPI_RD_FAST_ADDR 0x3F310u
@@ -133,6 +133,9 @@ static struct {
 	uint32_t parts, cascade;
 	uint32_t fw_ok, fw_ver, max_x, max_y, reset_state0, crc_flag;
 	uint32_t tx_copy, tx_dma, tx_wait_ms;
+	uint32_t wr_part, wr_off, wr_chunks;
+	int32_t last_rc;
+	uint32_t last_len;
 	uint32_t frames, contacts, read_errors, px, py, last_contacts;
 	uint8_t last[8];
 } jt;
@@ -369,8 +372,9 @@ jt_spi_write(uint8_t command, const uint8_t *data, uint32_t len)
 	if (len != 0u) {
 		memcpy(&frame[1], data, len);
 	}
-	return geni_spi_transfer(&jt_spi, frame, NULL, 1u + len, 0) == 0 ?
-	    0 : -1;
+	jt.last_len = 1u + len;
+	jt.last_rc = geni_spi_transfer(&jt_spi, frame, NULL, 1u + len, 0);
+	return jt.last_rc == 0 ? 0 : -1;
 }
 
 static int
@@ -604,6 +608,8 @@ jt_write_sram(const struct jt_bin *part, const uint8_t *data)
 
 		memset(chunk, 0, sizeof(chunk));
 		memcpy(chunk, data + part->bin + offset, take);
+		jt.wr_off = offset;
+		jt.wr_chunks++;
 		if (jt_write_addr(part->sram + offset, chunk, take) != 0) {
 			return -1;
 		}
@@ -686,10 +692,13 @@ jt_boot(const uint8_t *data)
 		if (jt_bin[index].size == 0u) {
 			continue;
 		}
+		jt.wr_part = index;
+		jt.wr_off = 0u;
 		if (jt_write_sram(&jt_bin[index], data) != 0) {
 			return -1;
 		}
 	}
+	jt.error = -38;
 	if (jt.cascade != 0u && jt_wait_dma_tx() != 0) {
 		return -1;
 	}
@@ -982,7 +991,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	return (unsigned)snprintf(out, cap,
 	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
-	    " h=%d/%d/%u l=%02x%02x%02x%02x",
+	    " w=%u/%x/%u/%d/%u h=%d/%d/%u l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
 	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
@@ -990,6 +999,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.tx_copy, jt.tx_dma, jt.parts, jt.cascade,
 	    jt.frames, jt.contacts, jt.px, jt.py, jt.max_x, jt.max_y,
 	    jt.read_errors,
+	    jt.wr_part, jt.wr_off, jt.wr_chunks, (int)jt.last_rc, jt.last_len,
 	    j606f_hid_state[0], j606f_hid_state[7],
 	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
