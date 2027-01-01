@@ -82,7 +82,7 @@ static const uint32_t jt_spi_pins[4] = { 6u, 7u, 71u, 80u };
 
 /* NT36523 page protocol and map. */
 #define JT_REG_PAGE 0xFFu
-#define JT_PAGE_CHUNK 63u
+#define JT_PAGE_CHUNK 4096u
 #define JT_CHIP_ID_ADDR 0x3F004u
 #define JT_SWRST_N8_ADDR 0x3F0FEu
 #define JT_SPI_RD_FAST_ADDR 0x3F310u
@@ -137,6 +137,8 @@ static struct {
 	int32_t last_rc;
 	uint32_t last_len;
 	uint32_t g_ilm, r_ilm, g_dlm, r_dlm, rdback, boot_attempts;
+	uint32_t cb[4];          /* readback: ILM des/len, DLM des/len */
+	uint32_t vm, va;         /* full SRAM verify: mismatches, first addr */
 	uint32_t frames, contacts, read_errors, px, py, last_contacts;
 	uint8_t last[8];
 } jt;
@@ -361,10 +363,14 @@ jt_spi_init(void)
 }
 
 /* NT36523 page protocol over the GENI master. */
+/* One writer (the touch thread), so a static staging buffer is safe and
+ * keeps the 4 KiB transfer area off the kernel stack. */
+static uint8_t jt_tx_frame[1u + JT_PAGE_CHUNK];
+
 static int
 jt_spi_write(uint8_t command, const uint8_t *data, uint32_t len)
 {
-	uint8_t frame[1u + JT_PAGE_CHUNK];
+	uint8_t *frame = jt_tx_frame;
 
 	if (len > JT_PAGE_CHUNK) {
 		return -1;
@@ -662,6 +668,86 @@ jt_wait_dma_tx(void)
 	return -1;
 }
 
+/* Byte-for-byte check of everything written into SRAM, read back in
+ * 64-byte halves that never cross the 128-byte index window. */
+static uint32_t
+jt_expected_within(uint32_t addr)
+{
+	uint32_t index;
+
+	for (index = 0u; index < jt.parts; index++) {
+		const struct jt_bin *part = &jt_bin[index];
+		uint32_t len;
+
+		if (part->size == 0u) {
+			continue;
+		}
+		len = part->size + 1u;
+		if (addr >= part->sram && addr - part->sram < len) {
+			return index;
+		}
+	}
+	return 0xFFFFFFFFu;
+}
+
+static void
+jt_verify_image(const uint8_t *data)
+{
+	uint32_t page, half, k;
+
+	jt.vm = 0u;
+	jt.va = 0xFFFFFFFFu;
+	for (page = 0u; page < (0x2C000u / 128u); page++) {
+		uint32_t base = page * 128u;
+
+		if (jt_expected_within(base) == 0xFFFFFFFFu &&
+		    jt_expected_within(base + 127u) == 0xFFFFFFFFu) {
+			continue;
+		}
+		for (half = 0u; half < 2u; half++) {
+			uint8_t rb[64];
+			uint32_t addr = base + half * 64u;
+
+			if (jt_read_addr(addr, rb, 64u) != 0) {
+				jt.vm += 64u;
+				if (jt.va == 0xFFFFFFFFu) {
+					jt.va = addr;
+				}
+				continue;
+			}
+			if (jt_expected_within(addr) == 0xFFFFFFFFu &&
+			    jt_expected_within(addr + 63u) == 0xFFFFFFFFu) {
+				continue;
+			}
+			for (k = 0u; k < 64u; k++) {
+				uint32_t index = jt_expected_within(addr + k);
+
+				if (index == 0xFFFFFFFFu) {
+					continue;
+				}
+				if (rb[k] != data[jt_bin[index].bin +
+				    (addr + k - jt_bin[index].sram)]) {
+					jt.vm++;
+					if (jt.va == 0xFFFFFFFFu) {
+						jt.va = addr + k;
+					}
+				}
+			}
+		}
+	}
+}
+
+static uint32_t
+jt_read_bank24(uint32_t addr)
+{
+	uint8_t b[3];
+
+	memset(b, 0, sizeof(b));
+	(void)jt_read_addr(addr, b, 3u);
+	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+	    ((uint32_t)b[2] << 16);
+}
+
 static int
 jt_boot(const uint8_t *data)
 {
@@ -682,6 +768,10 @@ jt_boot(const uint8_t *data)
 	    JT_DLM_CRC_ADDR, &jt_bin[1]) != 0) {
 		return -1;
 	}
+	jt.cb[0] = jt_read_bank24(JT_ILM_DES_ADDR);
+	jt.cb[1] = jt_read_bank24(JT_ILM_LEN_ADDR);
+	jt.cb[2] = jt_read_bank24(JT_DLM_DES_ADDR);
+	jt.cb[3] = jt_read_bank24(JT_DLM_LEN_ADDR);
 	if (jt.cascade != 0u) {
 		if (jt_write_addr_u8(JT_TX_AUTO_COPY_ADDR, 0x69u) != 0) {
 			return -1;
@@ -703,26 +793,8 @@ jt_boot(const uint8_t *data)
 		return -1;
 	}
 	jt.error = -34;
-	{
-		static const uint32_t samples[6] = {
-			0x00000u, 0x08000u, 0x1a000u,
-			0x20000u, 0x24000u, 0x2b000u
-		};
-		uint32_t k;
-
-		jt.rdback = 0u;
-		for (k = 0u; k < 6u; k++) {
-			uint8_t rb[8];
-			uint32_t fo = (samples[k] >= 0x20000u) ?
-			    (0x22000u + samples[k] - 0x20000u) :
-			    (0x200u + samples[k]);
-
-			if (jt_read_addr(samples[k], rb, 8u) != 0 ||
-			    memcmp(rb, data + fo, 8u) != 0) {
-				jt.rdback |= 1u << k;
-			}
-		}
-	}
+	jt_verify_image(data);
+	jt.rdback = (jt.vm == 0u) ? 0u : 1u;
 	if (jt_read_addr_u8(JT_BLD_CRC_EN_ADDR, &value) != 0) {
 		return -1;
 	}
@@ -1047,6 +1119,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
 	    " w=%u/%x/%u/%d/%u ba=%u rb=%x rc=%08x/%08x/%08x/%08x"
+	    " cb=%x/%x/%x/%x vf=%u va=%x"
 	    " h=%d/%d/%u l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
@@ -1058,6 +1131,8 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.wr_part, jt.wr_off, jt.wr_chunks, (int)jt.last_rc, jt.last_len,
 	    jt.boot_attempts, jt.rdback,
 	    jt.g_ilm, jt.r_ilm, jt.g_dlm, jt.r_dlm,
+	    jt.cb[0], jt.cb[1], jt.cb[2], jt.cb[3],
+	    jt.vm, jt.va,
 	    j606f_hid_state[0], j606f_hid_state[7],
 	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
