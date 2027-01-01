@@ -82,7 +82,11 @@ def main():
                 merge(mount, 'mobile', 'com.apple.managedconfiguration.notbackedup',
                       dict(LockdownActivationIndicatesCloudConfigurationAvailable=False))
                 merge(mount, 'mobile', 'com.apple.springboard', dict(BKNoWatchdogs=True,
-                      FBLaunchWatchdogExceptions={'com.apple.purplebuddy': 100.0}, MCForceShowCloudConfigurationUI=False))
+                      FBLaunchWatchdogExceptions={'com.apple.purplebuddy': 100.0}, MCForceShowCloudConfigurationUI=False,
+                      # Keep the panel lit: without these SpringBoard blanks the
+                      # screen (solid black frames) once the boot-time idle timer
+                      # fires, before the first UI frame is shown.
+                      SBDisableAutoDim=True, SBDontDimOrLockOnAC=True, SBDisableIdleSleep=True))
                 merge(mount, 'mobile', 'com.apple.migration', dict(LastSystemVersion=args.build,
                       DMUserDataDisposition=dict(SyntheticDidUpgrade=False, buildVersion=args.build)))
             for home in ('root', 'mobile'):
