@@ -331,6 +331,25 @@ usb32_command(struct j606f_usb_gadget *g)
 		usb32_log(g, "command reboot.recovery", n, 0);
 		return;
 	}
+	if (n == 15u && cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'b' &&
+	    cmd[3] == 'o' && cmd[4] == 'o' && cmd[5] == 't' &&
+	    cmd[6] == '.' && cmd[7] == 'f' && cmd[8] == 'a' &&
+	    cmd[9] == 's' && cmd[10] == 't' && cmd[11] == 'b' &&
+	    cmd[12] == 'o' && cmd[13] == 'o' && cmd[14] == 't') {
+		g->fastboot_requested = 1u;
+		usb32_log(g, "command reboot.fastboot", n, 0);
+		return;
+	}
+	if (n == 17u && cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'b' &&
+	    cmd[3] == 'o' && cmd[4] == 'o' && cmd[5] == 't' &&
+	    cmd[6] == '.' && cmd[7] == 'b' && cmd[8] == 'o' &&
+	    cmd[9] == 'o' && cmd[10] == 't' && cmd[11] == 'l' &&
+	    cmd[12] == 'o' && cmd[13] == 'a' && cmd[14] == 'd' &&
+	    cmd[15] == 'e' && cmd[16] == 'r') {
+		g->fastboot_requested = 1u;
+		usb32_log(g, "command reboot.bootloader", n, 0);
+		return;
+	}
 	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'i' && cmd[2] == 'n' &&
 	    cmd[3] == 'g') {
 		usb32_log(g, "command ping", n, 0);

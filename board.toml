@@ -171,6 +171,10 @@ kernel_args = [
   # Publish the SM6115 UFS IOBlockStorageDevice and SHNGROOT OS/SystemOS
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
+  # Allow UFS block writes: the USB console reboot.fastboot command writes the
+  # BCB "bootonce-bootloader" into misc so the stock ABL re-enters fastboot
+  # without the physical Power+Volume-Down chord.
+  "j606f-ufs-write=1",
   "j606f-skip-rootauth=1",
   # SM6115 USB debug console (CDC-ACM, host COM port; 15 = audit+PHY+DWC3+enum).
   "j606f-usb=15",

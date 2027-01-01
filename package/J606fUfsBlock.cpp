@@ -237,7 +237,10 @@ j606f_command(uint8_t lun, const uint8_t *cdb, uint32_t cdb_len,
 	uint64_t ucd_phys = j606f_phys + J606F_UCD_OFF;
 	uint32_t dir = length ? (to_host ? 2U : 1U) : 0U;
 
-	memset(j606f_buf, 0, J606F_BUF_BYTES);
+	/* Keep the DATA area intact for WRITE(10): j606f_io_blocks placed the
+	 * payload at J606F_DATA_OFF before calling us (first 8 KiB hold the
+	 * UTRD/UCD/PRDT and are cleared). */
+	memset(j606f_buf, 0, (length != 0u && !to_host) ? J606F_DATA_OFF : J606F_BUF_BYTES);
 	ucd[0] = 0x01;
 	ucd[1] = to_host ? 0x40 : 0x00;
 	ucd[2] = lun;
@@ -366,11 +369,12 @@ j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
 }
 
 static bool
-j606f_discover_userdata(uint64_t *first, uint64_t *last)
+j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
 {
 	uint8_t header[J606F_BLOCK];
 	uint32_t hdr_crc, hdr_bytes, ent_count, ent_size, blocks;
 	uint64_t ent_lba;
+	uint32_t want_len = (uint32_t)strlen(want);
 
 	if (!j606f_io_blocks(1, 1, header, false)) {
 		return false;
@@ -402,27 +406,94 @@ j606f_discover_userdata(uint64_t *first, uint64_t *last)
 		return false;
 	}
 	uint32_t limit = blocks * j606f_block_size;
-	static const char *const names[] = { "unixnu-os", "userdata" };
-	for (unsigned name_index = 0; name_index < 2; name_index++) {
-		const char *want = names[name_index];
-		uint32_t want_len = (uint32_t)strlen(want);
-		for (uint32_t i = 0; i < ent_count && (i + 1U) * 128U <= limit; i++) {
-			const uint8_t *e = entries + i * 128U;
-			bool ok = true;
-			for (uint32_t c = 0; c < want_len && c < 32; c++) {
-				if (e[56 + 2 * c] != (uint8_t)want[c] || e[57 + 2 * c] != 0) {
-					ok = false;
-					break;
-				}
+	for (uint32_t i = 0; i < ent_count && (i + 1U) * 128U <= limit; i++) {
+		const uint8_t *e = entries + i * 128U;
+		bool ok = true;
+		for (uint32_t c = 0; c < want_len && c < 32; c++) {
+			if (e[56 + 2 * c] != (uint8_t)want[c] || e[57 + 2 * c] != 0) {
+				ok = false;
+				break;
 			}
-			if (ok && (want_len >= 32 || (e[56 + 2 * want_len] == 0 && e[57 + 2 * want_len] == 0))) {
-				*first = j606f_get_le64(e + 32);
-				*last = j606f_get_le64(e + 40);
-				return *last > *first && *last <= J606F_MAX_LBA;
-			}
+		}
+		if (ok && (want_len >= 32 || (e[56 + 2 * want_len] == 0 && e[57 + 2 * want_len] == 0))) {
+			*first = j606f_get_le64(e + 32);
+			*last = j606f_get_le64(e + 40);
+			return *last > *first && *last <= J606F_MAX_LBA;
 		}
 	}
 	return false;
+}
+
+static bool
+j606f_discover_userdata(uint64_t *first, uint64_t *last)
+{
+	static const char *const names[] = { "unixnu-os", "userdata" };
+	for (unsigned name_index = 0; name_index < 2; name_index++) {
+		if (j606f_gpt_find(names[name_index], first, last)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Ask the stock ABL for fastboot on the next reset: write the Android BCB
+// command "bootonce-bootloader" into the first 32 bytes of the "misc" GPT
+// partition. This is what Android's reboot-bootloader leaves behind; the IMEM
+// restart-reason cookie (0x77665500) is not honoured by this ABL. The rest of
+// the misc block is preserved. Requires j606f-ufs-write=1 for the published
+// block device; direct calls from the USB console use the same flag.
+static uint8_t j606f_bcb_block[J606F_BLOCK];
+
+extern "C" int
+j606f_ufs_reboot_fastboot(char *out, unsigned cap)
+{
+	static const char cmd[] = "bootonce-bootloader";
+	uint64_t first = 0, last = 0;
+	int rc = 0;
+
+	if (out != nullptr && cap != 0) {
+		out[0] = 0;
+	}
+	if (!j606f_ready || !j606f_gate) {
+		return -1;
+	}
+	if (!j606f_writable) {
+		return -2;
+	}
+	IOLockLock(j606f_gate);
+	if (!j606f_gpt_find("misc", &first, &last)) {
+		rc = -3;
+		goto done;
+	}
+	if (!j606f_io_blocks(first, 1, j606f_bcb_block, false)) {
+		rc = -4;
+		goto done;
+	}
+	memset(j606f_bcb_block, 0, 32);
+	memcpy(j606f_bcb_block, cmd, sizeof(cmd) - 1);
+	if (!j606f_io_blocks(first, 1, j606f_bcb_block, true)) {
+		rc = -5;
+		goto done;
+	}
+	/* Flush the UFS write cache so the command survives the immediate
+	 * PSCI reset (SYNCHRONIZE CACHE(10)). */
+	{
+		uint8_t sc_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+		(void)j606f_command(0, sc_cdb, 10, 0, 0);
+	}
+	if (!j606f_io_blocks(first, 1, j606f_bcb_block, false)) {
+		rc = -6;
+		goto done;
+	}
+	if (memcmp(j606f_bcb_block, cmd, sizeof(cmd) - 1) != 0) {
+		rc = -7;
+	}
+done:
+	if (out != nullptr && cap != 0) {
+		snprintf(out, cap, "misc=%llu rc=%d", (unsigned long long)first, rc);
+	}
+	IOLockUnlock(j606f_gate);
+	return rc;
 }
 
 // Parse the SHNGROOT manifest written by `unixnu build userdata` at LBA 0 of

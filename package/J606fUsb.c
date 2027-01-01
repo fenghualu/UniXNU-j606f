@@ -1102,6 +1102,12 @@ usb_stage_dwc3(unsigned int mask)
 				(void)j606f_reset_recovery();
 				USB_LOG("enum reboot returned");
 			}
+			if (usb.gadget.fastboot_requested != 0u) {
+				usb.gadget.fastboot_requested = 0;
+				USB_LOG("enum command reboot.fastboot");
+				(void)j606f_reset_fastboot();
+				USB_LOG("enum reboot.fastboot returned");
+			}
 			if (usb.gadget.state_requested != 0u &&
 			    usb.gadget.config != 0u) {
 				char state[1024];
@@ -1210,16 +1216,40 @@ j606f_psci_reset(void)
 	}
 }
 
-/* 0 = plain PSCI reset, 1 = Qualcomm restart-reason bootloader
- * (0x77665500), 2 = restart-reason recovery (0x77665502). Selected by the
- * j606f-usb-reboot boot argument so the host can return the board to the
- * UEFI fastboot path without the physical Power+Volume-Down key chord. */
+/* 0 = plain PSCI reset, 1 = BCB "bootonce-bootloader" in the misc partition
+ * (same request Android's reboot-bootloader makes; the stock ABL honours the
+ * BCB command, while the IMEM restart-reason cookie 0x77665500 booted
+ * Android instead), 2 = restart-reason recovery (0x77665502). Selected by
+ * the j606f-usb-reboot boot argument so the host can return the board to
+ * the stock fastboot path without the physical Power+Volume-Down chord. */
 #define USB_IMEM_BASE 0x0c125000u
 #define USB_IMEM_SIZE 0x00001000u
 #define USB_IMEM_RESTART_OFF 0x65cu
-#define USB_RESTART_BOOTLOADER 0x77665500u
 #define USB_RESTART_RECOVERY 0x77665502u
 static int usb_reboot_mode;
+
+extern int j606f_ufs_reboot_fastboot(char *out, unsigned cap)
+    __attribute__((weak_import));
+
+static int
+j606f_reset_fastboot(void)
+{
+	char diag[64];
+	int rc;
+
+	if (j606f_ufs_reboot_fastboot == 0) {
+		USB_LOG("fastboot bcb unbound");
+		return -1;
+	}
+	diag[0] = 0;
+	rc = j606f_ufs_reboot_fastboot(diag, sizeof diag);
+	USB_LOG("fastboot bcb rc=%d %s", rc, diag);
+	if (rc == 0) {
+		IOSleep(200);
+		j606f_psci_reset();
+	}
+	return rc;
+}
 
 static int
 j606f_reset_recovery(void)
@@ -1227,7 +1257,7 @@ j606f_reset_recovery(void)
 	uint32_t reason = 0;
 
 	if (usb_reboot_mode == 1) {
-		reason = USB_RESTART_BOOTLOADER;
+		return j606f_reset_fastboot();
 	} else if (usb_reboot_mode == 2) {
 		reason = USB_RESTART_RECOVERY;
 	}
