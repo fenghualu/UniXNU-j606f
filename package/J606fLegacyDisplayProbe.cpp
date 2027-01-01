@@ -792,7 +792,7 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(lastOpenFailureValid)at=diagAppendf(out,cap,at," fo=%d:%.8s:%u:%03x",lastOpenFailure.pid,
         lastOpenFailure.name[0]?lastOpenFailure.name:"?",lastOpenFailure.type,diagStatus((uint32_t)lastOpenFailure.status));
     if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",diagCount(recordOverflow(openAttempts,kOpenRecords)));
-    if(j606f_touch_diag){char jtbuf[200];unsigned jtn=j606f_touch_diag(jtbuf,sizeof jtbuf);if(jtn)at=diagAppendf(out,cap,at," %s",jtbuf);}
+    if(j606f_touch_diag){char jtbuf[400];unsigned jtn=j606f_touch_diag(jtbuf,sizeof jtbuf);if(jtn)at=diagAppendf(out,cap,at," %s",jtbuf);}
     return at;
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {

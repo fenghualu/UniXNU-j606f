@@ -614,7 +614,18 @@ jt_write_sram(const struct jt_bin *part, const uint8_t *data)
 	while (offset <= part->size) {
 		uint32_t chunk_len = jt.chunk != 0u ? jt.chunk : 63u;
 		uint32_t left = part->size + 1u - offset;
-		uint32_t take = (left > chunk_len) ? chunk_len : left;
+		uint32_t page_rem = 128u - ((part->sram + offset) & 0x7Fu);
+		uint32_t take = left;
+
+		/* Chunks must never cross the controller's 128-byte address page:
+		 * a crossing write lands in the wrong SRAM page and fails the
+		 * hardware CRC. Cap by the bytes left in the current page. */
+		if (take > chunk_len) {
+			take = chunk_len;
+		}
+		if (take > page_rem) {
+			take = page_rem;
+		}
 
 		memset(chunk, 0, sizeof(chunk));
 		memcpy(chunk, data + part->bin + offset, take);
@@ -1126,12 +1137,14 @@ j606f_touch_diag(char *out, unsigned cap)
 		return 0u;
 	}
 	return (unsigned)snprintf(out, cap,
-	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
+	    "jt=%x/%x/%d h=%d/%d/%u id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
 	    " w=%u/%x/%u/%d/%u ba=%u rb=%x rc=%08x/%08x/%08x/%08x"
 	    " cb=%x/%x/%x/%x vf=%u va=%x v1=%u/%x ck=%u"
-	    " h=%d/%d/%u l=%02x%02x%02x%02x",
+	    " l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
+	    j606f_hid_state[0], j606f_hid_state[7],
+	    native_hid_input_events[6],
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
 	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
 	    jt.fw_ver, jt.fw_ok, jt.reset_state0, jt.crc_flag,
@@ -1143,7 +1156,5 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.g_ilm, jt.r_ilm, jt.g_dlm, jt.r_dlm,
 	    jt.cb[0], jt.cb[1], jt.cb[2], jt.cb[3],
 	    jt.vm, jt.va, jt.vm1, jt.va1, jt.chunk,
-	    j606f_hid_state[0], j606f_hid_state[7],
-	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
 }
