@@ -452,7 +452,7 @@ void native_legacy_client_enter(task_t task,uint32_t type) {
 // Every framebuffer user client seen (object, pid), with what it does: the original client's vtable is copied and two entries (externalMethod, slot 168,
 // and registerNotificationPort(port,type,refCon), slot 175) are pointed at wrappers that count and forward to the original function. The original code
 // is not touched; only this object's vptr names the copy. XNU's ARM64 vptr points at slot 0 (the original code dispatches with ldr x8,[vptr,#slot*8]).
-enum {kSeenClients=8,kSelectors=96,kRegEvents=8,kVtableSlots=256};
+enum {kSeenClients=24,kSelectors=96,kRegEvents=8,kVtableSlots=256};
 struct ClientStat {
     uintptr_t object;int pid;uint32_t type;char name[16];uint32_t calls,fails;
     uint32_t selector_calls[kSelectors],selector_fails[kSelectors],selector_status[kSelectors];
