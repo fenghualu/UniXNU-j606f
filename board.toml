@@ -55,6 +55,7 @@ archives = [
   # Novatek NT36523W touch bring-up (QUP0 SE2 CS1, GENI SPI); inert
   # unless j606f-touch=<stage> is present.
   "build-j606f-novatek.py",
+  "build-j606f-hid-input.py",
   "build-j606f-ufs-block.py",
   # Original IOMobileGraphicsFamily Legacy lifecycle on the UEFI GOP
   # framebuffer with CPU presentation (NativeLegacyDisplay + board probe).

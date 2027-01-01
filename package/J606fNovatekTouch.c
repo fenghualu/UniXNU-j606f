@@ -40,6 +40,9 @@ extern kern_return_t kernel_thread_start(thread_continue_t continuation,
     void *parameter, thread_t *new_thread);
 extern void thread_deallocate(thread_t thread);
 extern void thread_terminate(thread_t thread) __attribute__((noreturn));
+extern void j606f_hid_start(void) __attribute__((weak_import));
+extern volatile int j606f_hid_state[8];
+extern volatile uint32_t native_hid_input_events[8];
 
 /* Embedded firmware image (package/novatek_ts_fw.bin, linked by
  * scripts/build-j606f-novatek.py). */
@@ -130,7 +133,7 @@ static struct {
 	uint32_t parts, cascade;
 	uint32_t fw_ok, fw_ver, max_x, max_y, reset_state0, crc_flag;
 	uint32_t tx_copy, tx_dma, tx_wait_ms;
-	uint32_t frames, contacts, read_errors, px, py;
+	uint32_t frames, contacts, read_errors, px, py, last_contacts;
 	uint8_t last[8];
 } jt;
 
@@ -138,6 +141,36 @@ static struct jt_bin jt_bin[JT_FW_MAX_PARTITIONS];
 static vm_offset_t jt_vote, jt_qup, jt_west, jt_east, jt_wrap, jt_se;
 static struct geni_spi jt_spi;
 static bool jt_started;
+
+/* Touch ring read by NativeHidInput (ShengHidInput); weak so a build
+ * without the HID archive still links this driver. */
+volatile uint32_t native_touch_seq __attribute__((weak));
+volatile uint32_t native_touch_count __attribute__((weak));
+volatile int native_touch_ids[12] __attribute__((weak));
+volatile int native_touch_xs[12] __attribute__((weak));
+volatile int native_touch_ys[12] __attribute__((weak));
+volatile uint32_t native_touch_hid_reports __attribute__((weak));
+volatile uint32_t native_touch_edge_stats[4] __attribute__((weak));
+static void (*jt_touch_sink)(void *);
+static void *jt_touch_sink_ctx;
+
+void
+native_touch_set_sink(void (*sink)(void *), void *context)
+{
+	jt_touch_sink = sink;
+	jt_touch_sink_ctx = context;
+}
+
+static void
+jt_touch_notify(void)
+{
+	void (*sink)(void *);
+
+	sink = jt_touch_sink;
+	if (sink != NULL) {
+		sink(jt_touch_sink_ctx);
+	}
+}
 
 static uint32_t
 jt_rd32(vm_offset_t base, uint32_t off)
@@ -741,6 +774,61 @@ jt_boot(const uint8_t *data)
 }
 
 static void
+jt_publish_contacts(const uint8_t *frame)
+{
+	int ids[10], xs[10], ys[10];
+	uint32_t count = 0u, i;
+
+	for (i = 0u; i < 10u; i++) {
+		const uint8_t *p = &frame[6u * i];
+		uint32_t id = p[0] >> 3;
+		uint32_t status = p[0] & 0x07u;
+		uint32_t x, y;
+
+		if (id == 0u || id > 10u) {
+			continue;
+		}
+		if (status != 0x01u && status != 0x02u) {
+			continue;
+		}
+		x = ((uint32_t)p[1] << 4) | (p[3] >> 4);
+		y = ((uint32_t)p[2] << 4) | (p[3] & 0x0Fu);
+		if (jt.max_x == 0u) {
+			jt.max_x = 1200u;
+		}
+		if (jt.max_y == 0u) {
+			jt.max_y = 2000u;
+		}
+		if (x >= jt.max_x || y >= jt.max_y) {
+			continue;
+		}
+		ids[count] = (int)id;
+		xs[count] = (int)(x * 30479u / jt.max_x);
+		ys[count] = (int)(y * 20319u / jt.max_y);
+		count++;
+	}
+	if (count == 0u && jt.last_contacts == 0u) {
+		return;
+	}
+	jt.last_contacts = count;
+	{
+		uint32_t seq = native_touch_seq;
+
+		native_touch_seq = seq | 1u;
+		__asm__ volatile("dmb ish" ::: "memory");
+		for (i = 0u; i < count; i++) {
+			native_touch_ids[i] = ids[i];
+			native_touch_xs[i] = xs[i];
+			native_touch_ys[i] = ys[i];
+		}
+		native_touch_count = count;
+		__asm__ volatile("dmb ish" ::: "memory");
+		native_touch_seq = (seq + 2u) & ~1u;
+	}
+	jt_touch_notify();
+}
+
+static void
 jt_poll_frames_once(void)
 {
 	uint8_t frame[JT_FRAME_LEN];
@@ -758,22 +846,29 @@ jt_poll_frames_once(void)
 	for (i = 0u; i < 8u; i++) {
 		jt.last[i] = frame[i];
 	}
-	/* 10 points x 6 bytes after the header byte: id/status, x hi/lo,
-	 * y hi/lo. */
+	/* 10 points x 6 bytes at payload offset 6*i (point_data[1 + 6*i] in
+	 * the vendor driver): id/status, x hi, y hi, x/y low nibbles,
+	 * width, pressure. */
 	count = 0u;
 	for (i = 0u; i < 10u; i++) {
-		const uint8_t *p = &frame[1u + i * 6u];
+		const uint8_t *p = &frame[6u * i];
+		uint32_t id = p[0] >> 3;
 		uint32_t status = p[0] & 0x07u;
 
-		if (status == 0x01u || status == 0x02u) {
-			count++;
-			if (count == 1u) {
-				jt.px = ((uint32_t)p[1] << 4) | (p[3] >> 4);
-				jt.py = ((uint32_t)p[2] << 4) | (p[3] & 0x0Fu);
-			}
+		if (id == 0u || id > 10u) {
+			continue;
 		}
+		if (status != 0x01u && status != 0x02u) {
+			continue;
+		}
+		if (count == 0u) {
+			jt.px = ((uint32_t)p[1] << 4) | (p[3] >> 4);
+			jt.py = ((uint32_t)p[2] << 4) | (p[3] & 0x0Fu);
+		}
+		count++;
 	}
 	jt.contacts = count;
+	jt_publish_contacts(frame);
 }
 
 static void
@@ -840,6 +935,9 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 		goto out;
 	}
 	jt.stage = 10u;
+	if (j606f_hid_start != NULL) {
+		j606f_hid_start();
+	}
 	for (;;) {
 		jt_poll_frames_once();
 		IOSleep(16u);
@@ -884,7 +982,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	return (unsigned)snprintf(out, cap,
 	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
-	    " l=%02x%02x%02x%02x",
+	    " h=%d/%d/%u l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
 	    jt.ids[0][3], jt.ids[0][4], jt.ids[0][5],
@@ -892,5 +990,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.tx_copy, jt.tx_dma, jt.parts, jt.cascade,
 	    jt.frames, jt.contacts, jt.px, jt.py, jt.max_x, jt.max_y,
 	    jt.read_errors,
+	    j606f_hid_state[0], j606f_hid_state[7],
+	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
 }
