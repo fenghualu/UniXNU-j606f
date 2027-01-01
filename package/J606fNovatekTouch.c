@@ -139,6 +139,8 @@ static struct {
 	uint32_t g_ilm, r_ilm, g_dlm, r_dlm, rdback, boot_attempts;
 	uint32_t cb[4];          /* readback: ILM des/len, DLM des/len */
 	uint32_t vm, va;         /* full SRAM verify: mismatches, first addr */
+	uint32_t vm1, va1;       /* same, from attempt 1 */
+	uint32_t chunk;          /* write chunk for current attempt */
 	uint32_t frames, contacts, read_errors, px, py, last_contacts;
 	uint8_t last[8];
 } jt;
@@ -610,8 +612,9 @@ jt_write_sram(const struct jt_bin *part, const uint8_t *data)
 	/* The controller checksums size+1 bytes; that trailing byte comes from
 	 * the image, as the vendor driver writes it. */
 	while (offset <= part->size) {
+		uint32_t chunk_len = jt.chunk != 0u ? jt.chunk : 63u;
 		uint32_t left = part->size + 1u - offset;
-		uint32_t take = (left > JT_PAGE_CHUNK) ? JT_PAGE_CHUNK : left;
+		uint32_t take = (left > chunk_len) ? chunk_len : left;
 
 		memset(chunk, 0, sizeof(chunk));
 		memcpy(chunk, data + part->bin + offset, take);
@@ -795,6 +798,10 @@ jt_boot(const uint8_t *data)
 	jt.error = -34;
 	jt_verify_image(data);
 	jt.rdback = (jt.vm == 0u) ? 0u : 1u;
+	if (jt.boot_attempts == 1u) {
+		jt.vm1 = jt.vm;
+		jt.va1 = jt.va;
+	}
 	if (jt_read_addr_u8(JT_BLD_CRC_EN_ADDR, &value) != 0) {
 		return -1;
 	}
@@ -1053,12 +1060,15 @@ jt_work_thread(void *arg, wait_result_t wait_result)
 		static const uint32_t bhzs[3] = {
 			9600000u, 4800000u, 4800000u
 		};
+		static const uint32_t chunks[3] = { 63u, 16u, 32u };
 		unsigned a;
 		int ok = -1;
 
 		jt.boot_attempts = 0u;
 		for (a = 0u; a < 3u; a++) {
 			jt.boot_attempts = a + 1u;
+			jt.chunk = chunks[a];
+			jt.wr_chunks = 0u;
 			(void)geni_spi_setup(&jt_spi, bmodes[a], JT_SPI_CS);
 			(void)geni_spi_set_clock(&jt_spi, bhzs[a], jt.sclk_hz, 0u);
 			ok = jt_boot(j606f_novatek_fw);
@@ -1119,7 +1129,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	    "jt=%x/%x/%d id=%02x%02x%02x%02x%02x%02x fw=%x/%x rs=%x crc=%x"
 	    " tx=%x/%x pt=%x/%x f=%u c=%u xy=%u/%u m=%ux%u e=%u"
 	    " w=%u/%x/%u/%d/%u ba=%u rb=%x rc=%08x/%08x/%08x/%08x"
-	    " cb=%x/%x/%x/%x vf=%u va=%x"
+	    " cb=%x/%x/%x/%x vf=%u va=%x v1=%u/%x ck=%u"
 	    " h=%d/%d/%u l=%02x%02x%02x%02x",
 	    jt.enabled, jt.stage, (int)jt.error,
 	    jt.ids[0][0], jt.ids[0][1], jt.ids[0][2],
@@ -1132,7 +1142,7 @@ j606f_touch_diag(char *out, unsigned cap)
 	    jt.boot_attempts, jt.rdback,
 	    jt.g_ilm, jt.r_ilm, jt.g_dlm, jt.r_dlm,
 	    jt.cb[0], jt.cb[1], jt.cb[2], jt.cb[3],
-	    jt.vm, jt.va,
+	    jt.vm, jt.va, jt.vm1, jt.va1, jt.chunk,
 	    j606f_hid_state[0], j606f_hid_state[7],
 	    native_hid_input_events[6],
 	    jt.last[0], jt.last[1], jt.last[2], jt.last[3]);
