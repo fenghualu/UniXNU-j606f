@@ -59,6 +59,8 @@ archives = [
   # Panel backlight (DSI DCS 0x51 + AppleARMBacklight service); inert
   # unless j606f-bl=<mask> is present.
   "build-j606f-backlight.py",
+  # PM6125 PON/GPIO5 button poll feeding NativeHidInput report 2.
+  "build-j606f-buttons.py",
   "build-j606f-ufs-block.py",
   # Original IOMobileGraphicsFamily Legacy lifecycle on the UEFI GOP
   # framebuffer with CPU presentation (NativeLegacyDisplay + board probe).

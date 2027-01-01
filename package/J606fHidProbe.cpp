@@ -42,11 +42,24 @@ extern "C" bool native_hid_input_requested(void) {return false;}   // no automat
 // NativeHidInput installs its report-2 sink when the HID device starts. Keep it and start the
 // debounced PM6125 poll by default; j606f-buttons-hid=0 disables it and j606f-buttons-log=1
 // enables its diagnostics.
+// PM6125 PON/GPIO5 button poll (J606fButtons.c): NativeHidInput installs its
+// report-2 sink here; the board poll calls back with the HID button mask.
+extern "C" int j606f_buttons_start(void (*)(uint32_t));
 extern "C" int j606f_buttons_logging(void) { return 0; }
-// NativeHidInput.cpp (unchanged gta4l copy) still names this board stub.
+// NativeHidInput.cpp (unchanged gta4l copy) still names the gta4l stub.
 extern "C" int gta4l_buttons_logging(void) { return 0; }
+
+static void (*g_buttons_sink)(void *, uint32_t);
+static void *g_buttons_context;
+
+static void j606f_buttons_hid(uint32_t mask) {
+    if (g_buttons_sink) g_buttons_sink(g_buttons_context, mask);
+}
+
 extern "C" void native_buttons_set_sink(void (*sink)(void *, uint32_t), void *context) {
-    (void)sink; (void)context;
+    g_buttons_sink = sink;
+    g_buttons_context = context;
+    if (sink && context) (void)j606f_buttons_start(j606f_buttons_hid);
 }
 
 extern "C" void native_hid_input_observed(unsigned event, int result) {

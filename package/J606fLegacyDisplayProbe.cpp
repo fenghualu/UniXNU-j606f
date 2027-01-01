@@ -31,6 +31,7 @@ extern "C" void j606f_touch_probe(void) __attribute__((weak_import));
 extern "C" unsigned j606f_touch_diag(char *, unsigned) __attribute__((weak_import));
 extern "C" void j606f_bl_probe(void) __attribute__((weak_import));
 extern "C" unsigned j606f_bl_diag(char *, unsigned) __attribute__((weak_import));
+extern "C" unsigned j606f_buttons_diag(char *, unsigned) __attribute__((weak_import));
 extern "C" char *proc_best_name(struct proc *);
 // Bound original IOSurface getters (see scripts/build-gta4l-legacy-display.py).
 // The diagnostic reads them on the accepted request's surface, before the
@@ -796,6 +797,7 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
     if(openAttempts>kOpenRecords)at=diagAppendf(out,cap,at," oo=%u",diagCount(recordOverflow(openAttempts,kOpenRecords)));
     if(j606f_touch_diag){char jtbuf[400];unsigned jtn=j606f_touch_diag(jtbuf,sizeof jtbuf);if(jtn)at=diagAppendf(out,cap,at," %s",jtbuf);}
     if(j606f_bl_diag){char jbbuf[120];unsigned jbn=j606f_bl_diag(jbbuf,sizeof jbbuf);if(jbn)at=diagAppendf(out,cap,at," %s",jbbuf);}
+    if(j606f_buttons_diag){char btb[48];unsigned btn=j606f_buttons_diag(btb,sizeof btb);if(btn)at=diagAppendf(out,cap,at," %s",btb);}
     return at;
 }
 extern "C" unsigned native_legacy_clients_dump(char *out,unsigned cap) {
