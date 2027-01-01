@@ -677,6 +677,31 @@ extern "C" unsigned native_legacy_diagnostics(char *out,unsigned cap) {
         }
         at=diagAppendf(out,cap,at," ps=%d:%s",total,names);
     }
+    // Display power/state words and selector-6 inputs/results, from the
+    // backboardd client with the most selector-6 calls.
+    {
+        const unsigned char *object=(const unsigned char *)native_legacy_object;
+        if(object) {
+            unsigned ready=object[0x8c];
+            uint32_t req=0,pow=0,st20=0;
+            memcpy(&req,object+0x16cc,4);memcpy(&pow,object+0x16d0,4);memcpy(&st20,object+0x16e0,4);
+            at=diagAppendf(out,cap,at," dw=%x/%x/%x/%x",ready,req,pow,st20);
+        }
+        const unsigned count=__atomic_load_n(&seenClientCount,__ATOMIC_ACQUIRE);
+        const ClientStat *best=nullptr;
+        for(unsigned i=0;i<count;++i) {
+            const ClientStat *c=&seenClients[i];
+            if(!best || c->sel6_distinct>best->sel6_distinct ||
+               (c->sel6_distinct==best->sel6_distinct && c->selector_calls[6]>best->selector_calls[6]))best=c;
+        }
+        if(best && best->selector_calls[6]) {
+            at=diagAppendf(out,cap,at," s6c%u=%x-%x-%x",best->pid,(unsigned)best->sel6_last[0],(unsigned)best->sel6_last[1],(unsigned)best->sel6_last[2]);
+            for(unsigned k=0;k<best->sel6_distinct && k<3;++k)
+                at=diagAppendf(out,cap,at," s6%u=%x-%x-%x:%u/%u/%x",k,
+                    (unsigned)best->sel6_seen[k][0],(unsigned)best->sel6_seen[k][1],(unsigned)best->sel6_seen[k][2],
+                    best->sel6_calls[k],best->sel6_fails[k],diagStatus(best->sel6_status[k]));
+        }
+    }
     // CPU copy timing in microseconds: frames, last, maximum, mean. The raw
     // counter is cntpct_el0; cntfrq_el0 converts it at panic time.
     if(native_legacy_copy_n) {

@@ -124,9 +124,9 @@ j606f_usb_dsts_is_hs(uint32_t dsts)
 #define USB32_INTR_MAXPACKET 16u
 #define USB32_DATA_OUT_OFF 0u
 #define USB32_DATA_IN_OFF 512u
-#define USB32_DATA_OUT_TRB_OFF 1024u
-#define USB32_DATA_IN_TRB_OFF 1088u /* separate 64-byte cache line */
-#define USB32_DATA_IN_MAX 512u
+#define USB32_DATA_OUT_TRB_OFF 2048u
+#define USB32_DATA_IN_TRB_OFF 2112u /* separate 64-byte cache line */
+#define USB32_DATA_IN_MAX 1024u
 
 #define USB32_EVT_DISCONNECT 0u
 #define USB32_EVT_RESET 1u

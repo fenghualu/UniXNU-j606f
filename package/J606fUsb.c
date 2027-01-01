@@ -1104,7 +1104,7 @@ usb_stage_dwc3(unsigned int mask)
 			}
 			if (usb.gadget.state_requested != 0u &&
 			    usb.gadget.config != 0u) {
-				char state[512];
+				char state[1024];
 				unsigned state_len = usb_bus_state(0, state,
 				    sizeof(state));
 				if (state_len != 0u &&
