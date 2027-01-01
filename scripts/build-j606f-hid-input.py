@@ -201,8 +201,15 @@ archive = OUT / 'libJ606fHidInput.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, probe_obj,
      OUT / 'hid-original-bindings.o'])
-report = {'source': str(source.relative_to(ROOT)),
-          'probe': str(probe.relative_to(ROOT)),
+def _rel(path):
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+report = {'source': _rel(source),
+          'probe': _rel(probe),
           'original_slots': SLOTS, 'original_instance_size': 0xd0,
           'owned_slots': owned,
           'bindings': {name: hex(va) for name, va in sorted(bindings.items())}}
