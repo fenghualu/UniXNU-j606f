@@ -105,7 +105,7 @@ for source, rec_path, extra in (
     if not source.is_file():
         raise SystemExit(f'missing source: {source}')
     rec = json.loads(rec_path.read_text().strip().rstrip(','))
-    obj = OUT / (source.stem + '.o')
+    obj = OUT / (source.name + '.o')
     arguments = cleaned_record_arguments(rec, source, obj, extra)
     subprocess.run(arguments, cwd=rec['directory'], check=True)
     objects.append(obj)
