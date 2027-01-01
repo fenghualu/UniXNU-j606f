@@ -101,16 +101,19 @@ fw_bin = DEVICE / 'package' / 'novatek_ts_fw.bin'
 if not fw_bin.is_file():
     raise SystemExit(f'missing touch firmware: {fw_bin}')
 fw_s = OUT / 'J606fNovatekFw.S'
+TAB = chr(9)
+LF = chr(10)
+fw_path = str(fw_bin.resolve()).replace(chr(92), '/')
 fw_s.write_text(
-    '\t.section __DATA,__const\n'
-    '\t.p2align 4\n'
-    '\t.globl _j606f_novatek_fw\n'
-    '_j606f_novatek_fw://n'
-    '\t.incbin "' + str(fw_bin.resolve()).replace('\\', '/') + '"\n'
-    '\t.p2align 3\n'
-    '\t.globl _j606f_novatek_fw_len\n'
-    '_j606f_novatek_fw_len://n'
-    '\t.quad ' + str(fw_bin.stat().st_size) + '\n')
+    TAB + '.section __DATA,__const' + LF +
+    TAB + '.p2align 4' + LF +
+    TAB + '.globl _j606f_novatek_fw' + LF +
+    '_j606f_novatek_fw:' + LF +
+    TAB + '.incbin "' + fw_path + '"' + LF +
+    TAB + '.p2align 3' + LF +
+    TAB + '.globl _j606f_novatek_fw_len' + LF +
+    '_j606f_novatek_fw_len:' + LF +
+    TAB + '.quad ' + str(fw_bin.stat().st_size) + LF)
 fw_o = OUT / 'J606fNovatekFw.o'
 subprocess.run(tool_command('clang', '-arch', 'arm64', '-mkernel',
                             '-miphoneos-version-min=17.0', '-c',
