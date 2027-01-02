@@ -1109,6 +1109,14 @@ usb_stage_dwc3(unsigned int mask)
 				(void)j606f_reset_fastboot();
 				USB_LOG("enum reboot.fastboot returned");
 			}
+			if (usb.gadget.pon_requested != 0u) {
+				usb.gadget.pon_requested = 0;
+				USB_LOG("enum command pon");
+				if (j606f_pon_restart_bootloader != 0) {
+					USB_LOG("enum pon rc=%d",
+					    j606f_pon_restart_bootloader());
+				}
+			}
 			if (usb.gadget.state_requested != 0u &&
 			    usb.gadget.config != 0u) {
 				char state[1024];
@@ -1217,52 +1225,34 @@ j606f_psci_reset(void)
 	}
 }
 
-/* 0 = plain PSCI reset, 1 = fastboot request (PM6125 PON warm-reset reason
- * 0x2 << 1 in PON_SOFT_RB_SPARE, which the stock ABL checks like mainline
- * qcom-pon / adb reboot bootloader, plus the BCB "bootonce-bootloader" in
- * misc and the IMEM restart-reason cookie 0x77665500 as fallbacks), 2 =
- * restart-reason recovery (0x77665502). Selected by the j606f-usb-reboot
+/* 0 = plain PSCI reset, 1 = fastboot request via the PM6125 PON warm-reset
+ * reason (PON_SOFT_RB_SPARE 0x8f = 0x2 << 1). XBL ResetRuntimeDxe reads that
+ * spare (byte >> 1) and ABL LinuxLoader maps BootReason 2 to FASTBOOT_MODE.
+ * 2 = restart-reason recovery (0x77665502). Selected by the j606f-usb-reboot
  * boot argument so the host can return the board to the stock fastboot path
  * without the physical Power+Volume-Down chord. */
 #define USB_IMEM_BASE 0x0c125000u
 #define USB_IMEM_SIZE 0x00001000u
 #define USB_IMEM_RESTART_OFF 0x65cu
-#define USB_RESTART_BOOTLOADER 0x77665500u
 #define USB_RESTART_RECOVERY 0x77665502u
 static int usb_reboot_mode;
 
-extern int j606f_ufs_reboot_fastboot(char *out, unsigned cap)
-    __attribute__((weak_import));
 extern int j606f_pon_restart_bootloader(void) __attribute__((weak_import));
 
 static int
 j606f_reset_fastboot(void)
 {
-	char diag[64];
 	int rc = -1;
-	int pon = -1;
-	uintptr_t imem;
 
 	if (j606f_pon_restart_bootloader != 0) {
-		pon = j606f_pon_restart_bootloader();
-		USB_LOG("fastboot pon rc=%d", pon);
+		rc = j606f_pon_restart_bootloader();
+		USB_LOG("fastboot pon rc=%d", rc);
 	}
-	imem = (uintptr_t)ml_io_map(USB_IMEM_BASE, USB_IMEM_SIZE);
-	if (imem != 0u) {
-		usb_write32(imem, USB_IMEM_RESTART_OFF,
-		    USB_RESTART_BOOTLOADER);
-		__asm__ volatile("dsb sy" ::: "memory");
-	}
-	if (j606f_ufs_reboot_fastboot != 0) {
-		diag[0] = 0;
-		rc = j606f_ufs_reboot_fastboot(diag, sizeof diag);
-		USB_LOG("fastboot bcb rc=%d %s", rc, diag);
-	}
-	if (pon == 0 || rc == 0) {
+	if (rc == 0) {
 		IOSleep(200);
 		j606f_psci_reset();
 	}
-	return -1;
+	return rc;
 }
 
 static int

@@ -99,6 +99,14 @@ static int jb_btn_last_gpio;
 /* [0] soft_rb_spare before, [1] value written, [2] write rc, [3] readback */
 volatile uint32_t j606f_pon_state[4];
 
+/* Serialises SPMI observer/RW channel use between the button poll thread
+ * and the USB console thread (repeated reads/one write would otherwise
+ * share the per-APID channel state machine). */
+extern void *IOLockAlloc(void);
+extern void IOLockLock(void *lock);
+extern void IOLockUnlock(void *lock);
+static void *jb_spmi_lock;
+
 static uint32_t
 jb_rd32(uintptr_t base, uint32_t off)
 {
@@ -129,6 +137,12 @@ jb_spmi_open(void)
 	jb_spmi.core = core;
 	jb_spmi.cnfg = cnfg;
 	jb_spmi.obs = obs;
+	if (jb_spmi_lock == 0) {
+		jb_spmi_lock = IOLockAlloc();
+		if (jb_spmi_lock == 0) {
+			return 0;
+		}
+	}
 	version = jb_rd32(core, JB_SPMI_VERSION);
 	if (version >= 0x50000000u && version < 0x70000000u) {
 		jb_spmi.map_offset = JB_SPMI_MAP_V5;
@@ -177,6 +191,9 @@ jb_spmi_read8(uint32_t ppid, uint32_t offset)
 		return -1;
 	}
 	channel = jb_spmi.obs + jb_spmi.stride * (uint32_t)apid;
+	if (jb_spmi_lock != 0) {
+		IOLockLock(jb_spmi_lock);
+	}
 	command = (JB_SPMI_CMD_READ << 27) | ((offset & 0xffu) << 4);
 	jb_wr32(channel, JB_SPMI_OBS_CMD, command);
 	__asm__ volatile("dsb sy" ::: "memory");
@@ -188,13 +205,26 @@ jb_spmi_read8(uint32_t ppid, uint32_t offset)
 		IODelay(1);
 	}
 	if ((status & JB_SPMI_STATUS_DONE) == 0u) {
+		if (jb_spmi_lock != 0) {
+			IOLockUnlock(jb_spmi_lock);
+		}
 		return -2;
 	}
 	if (status & JB_SPMI_STATUS_ERRORS) {
+		if (jb_spmi_lock != 0) {
+			IOLockUnlock(jb_spmi_lock);
+		}
 		return -3;
 	}
 	__asm__ volatile("dmb sy" ::: "memory");
-	return (int)(jb_rd32(channel, JB_SPMI_OBS_RDATA0) & 0xffu);
+	{
+		int value = (int)(jb_rd32(channel, JB_SPMI_OBS_RDATA0) & 0xffu);
+
+		if (jb_spmi_lock != 0) {
+			IOLockUnlock(jb_spmi_lock);
+		}
+		return value;
+	}
 }
 
 /* Single-byte SPMI register write through the arbiter's channel ("chnls")
@@ -225,6 +255,9 @@ jb_spmi_write8(uint32_t ppid, uint32_t offset, uint32_t value)
 		}
 		jb_spmi.rw = channel;
 	}
+	if (jb_spmi_lock != 0) {
+		IOLockLock(jb_spmi_lock);
+	}
 	jb_wr32(channel, JB_SPMI_CH_WDATA0, value & 0xffu);
 	command = (JB_SPMI_CMD_WRITE << 27) | ((offset & 0xffu) << 4);
 	jb_wr32(channel, JB_SPMI_CH_CMD, command);
@@ -235,6 +268,9 @@ jb_spmi_write8(uint32_t ppid, uint32_t offset, uint32_t value)
 			break;
 		}
 		IODelay(1);
+	}
+	if (jb_spmi_lock != 0) {
+		IOLockUnlock(jb_spmi_lock);
 	}
 	if ((status & JB_SPMI_STATUS_DONE) == 0u) {
 		return -2;
@@ -278,6 +314,10 @@ j606f_pon_restart_bootloader(void)
 		    JB_PON_SOFT_RB_SPARE);
 		j606f_pon_state[3] = (rb < 0) ? 0xffffffffu :
 		    (uint32_t)rb;
+		if (rb < 0 || (uint32_t)rb != value) {
+			rc = -7;
+			j606f_pon_state[2] = (uint32_t)rc;
+		}
 	}
 	return rc;
 }
@@ -403,7 +443,9 @@ j606f_buttons_diag(char *out, unsigned cap)
 	if (out == 0 || cap < 24u) {
 		return 0u;
 	}
-	if (!jb_btn_launched && j606f_pon_state[2] == 0u) {
+	if (!jb_btn_launched && j606f_pon_state[0] == 0u &&
+	    j606f_pon_state[1] == 0u && j606f_pon_state[2] == 0u &&
+	    j606f_pon_state[3] == 0u) {
 		out[0] = 0;
 		return 0u;
 	}
