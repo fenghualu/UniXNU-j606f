@@ -29,6 +29,7 @@ extern void thread_terminate(thread_t thread);
 extern void FlushPoC_DcacheRegion(vm_offset_t, size_t);
 static int j606f_reset_recovery(void);
 static int j606f_reset_fastboot(void);
+extern int j606f_pon_restart_bootloader(void) __attribute__((weak_import));
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
@@ -1236,8 +1237,6 @@ j606f_psci_reset(void)
 #define USB_IMEM_RESTART_OFF 0x65cu
 #define USB_RESTART_RECOVERY 0x77665502u
 static int usb_reboot_mode;
-
-extern int j606f_pon_restart_bootloader(void) __attribute__((weak_import));
 
 static int
 j606f_reset_fastboot(void)
