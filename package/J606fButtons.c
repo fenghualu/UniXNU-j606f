@@ -38,7 +38,7 @@ extern void thread_terminate(thread_t thread) __attribute__((noreturn));
 #define JB_SPMI_FEATURES 0x0004u
 #define JB_SPMI_MAP_V5 0x0900u
 #define JB_SPMI_MAP_V7 0x2000u
-#define JB_SPMI_APID_MAX 512u
+#define JB_SPMI_APID_MAX 1024u
 #define JB_SPMI_OBS_CMD 0x00u
 #define JB_SPMI_OBS_STATUS 0x08u
 #define JB_SPMI_OBS_RDATA0 0x18u
@@ -47,8 +47,10 @@ extern void thread_terminate(thread_t thread) __attribute__((noreturn));
 #define JB_SPMI_CMD_READ 15u
 #define JB_SPMI_CMD_WRITE 14u
 #define JB_SPMI_CH_CMD 0x00u
+#define JB_SPMI_CH_CONFIG 0x04u
 #define JB_SPMI_CH_STATUS 0x08u
 #define JB_SPMI_CH_WDATA0 0x10u
+#define JB_SPMI_CH_OWNER_MASK 0x7u
 #define JB_SPMI_POLL_LIMIT 10000u
 /* SPMI PMIC arbiter "chnls" window (write/direct channel region): v5 uses
  * 0x10000 per APID, v7 uses 0x1000 per APID (DT reg-names "chnls"). */
@@ -84,6 +86,7 @@ struct jb_spmi {
 	uintptr_t cnfg;
 	uintptr_t obs;
 	uintptr_t rw;
+	uint32_t rw_apid;
 	uint32_t map_offset;
 	uint32_t stride;
 	uint32_t count;
@@ -96,8 +99,9 @@ static int jb_btn_launched;
 static jb_buttons_callback jb_btn_callback;
 static int jb_btn_last_pon;
 static int jb_btn_last_gpio;
-/* [0] soft_rb_spare before, [1] value written, [2] write rc, [3] readback */
-volatile uint32_t j606f_pon_state[4];
+/* [0] soft_rb_spare before, [1] value written, [2] write rc, [3] readback,
+ * [4] PON APID, [5] PON APID owner EE */
+volatile uint32_t j606f_pon_state[6];
 
 /* Serialises SPMI observer/RW channel use between the button poll thread
  * and the USB console thread (repeated reads/one write would otherwise
@@ -160,16 +164,38 @@ jb_spmi_open(void)
 	for (i = 0; i < 4096u; i++) {
 		jb_spmi.map[i] = 0xffffu;
 	}
-	for (apid = 0; apid < jb_spmi.count; apid++) {
-		uint32_t value = jb_rd32(core, jb_spmi.map_offset + 4u * apid);
-		uint32_t ppid;
+	/* A PPID can have several APIDs (one per EE).  Writing through a
+	 * channel owned by another EE is a hardware access violation, so
+	 * first record the APID whose owner (cnfg + 4*apid) is our EE 0,
+	 * then fall back to any mapping for PPIDs we do not own. */
+	for (uint32_t pass = 0; pass < 2u; pass++) {
+		for (apid = 0; apid < jb_spmi.count; apid++) {
+			uint32_t value = jb_rd32(core,
+			    jb_spmi.map_offset + 4u * apid);
+			uint32_t ppid;
 
-		if (value == 0u) {
-			continue;
-		}
-		ppid = (value >> 8) & 0xfffu;
-		if (jb_spmi.map[ppid] == 0xffffu) {
+			if (value == 0u) {
+				continue;
+			}
+			ppid = (value >> 8) & 0xfffu;
+			if (jb_spmi.map[ppid] != 0xffffu) {
+				continue;
+			}
+			if (pass == 0u &&
+			    (jb_rd32(cnfg, 4u * apid) &
+			    JB_SPMI_CH_OWNER_MASK) != 0u) {
+				continue;
+			}
 			jb_spmi.map[ppid] = (uint16_t)apid;
+		}
+	}
+	{
+		uint16_t a = jb_spmi.map[JB_PM6125_PON_PPID];
+
+		if (a != 0xffffu) {
+			j606f_pon_state[4] = (uint32_t)a;
+			j606f_pon_state[5] = jb_rd32(cnfg, 4u * a) &
+			    JB_SPMI_CH_OWNER_MASK;
 		}
 	}
 	jb_spmi.ready = 1;
@@ -247,17 +273,22 @@ jb_spmi_write8(uint32_t ppid, uint32_t offset, uint32_t value)
 	/* v5: 0x10000 per APID, v7: 0x1000 per APID (page aligned). */
 	stride = (jb_spmi.map_offset == JB_SPMI_MAP_V5) ? 0x10000u : 0x1000u;
 	phys = JB_SPMI_RW_BASE + stride * (uint32_t)apid;
-	channel = jb_spmi.rw;
-	if (channel == 0u || (channel & 0xfffu) != 0u) {
+	if (jb_spmi.rw == 0u || jb_spmi.rw_apid != (uint32_t)apid) {
 		channel = ml_io_map(phys, 0x1000u);
 		if (channel == 0u) {
 			return -4;
 		}
 		jb_spmi.rw = channel;
+		jb_spmi.rw_apid = (uint32_t)apid;
 	}
+	channel = jb_spmi.rw;
 	if (jb_spmi_lock != 0) {
 		IOLockLock(jb_spmi_lock);
 	}
+	/* CONFIG = 0 disables IRQ mode on the channel, as U-Boot's spmi-msm
+	 * does before every write; a channel left in IRQ mode by the
+	 * bootloader must not be driven with a polled command. */
+	jb_wr32(channel, JB_SPMI_CH_CONFIG, 0u);
 	jb_wr32(channel, JB_SPMI_CH_WDATA0, value & 0xffu);
 	command = (JB_SPMI_CMD_WRITE << 27) | ((offset & 0xffu) << 4);
 	jb_wr32(channel, JB_SPMI_CH_CMD, command);
@@ -450,9 +481,10 @@ j606f_buttons_diag(char *out, unsigned cap)
 		return 0u;
 	}
 	return (unsigned)snprintf(out, cap,
-	    "bt=%u/%u/%x/%u pon=%x/%x/%x/%x",
+	    "bt=%u/%u/%x/%u pon=%x/%x/%x/%x pa=%x/%x",
 	    j606f_buttons_state[0], j606f_buttons_state[1],
 	    j606f_buttons_state[2], j606f_buttons_state[3],
 	    j606f_pon_state[0], j606f_pon_state[1],
-	    j606f_pon_state[2], j606f_pon_state[3]);
+	    j606f_pon_state[2], j606f_pon_state[3],
+	    j606f_pon_state[4], j606f_pon_state[5]);
 }
