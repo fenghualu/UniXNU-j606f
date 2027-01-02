@@ -31,6 +31,44 @@ static int j606f_reset_recovery(void);
 static int j606f_reset_fastboot(void);
 extern int j606f_pon_restart_bootloader(void) __attribute__((weak_import));
 extern int j606f_pon_read_spare(void) __attribute__((weak_import));
+extern int j606f_ufs_boot_locate(void) __attribute__((weak_import));
+extern int j606f_ufs_boot_begin(uint32_t total)
+    __attribute__((weak_import));
+extern int j606f_ufs_boot_write(uint32_t offset, const void *buf,
+    uint32_t len) __attribute__((weak_import));
+extern int j606f_ufs_boot_end(uint32_t total)
+    __attribute__((weak_import));
+extern int j606f_ufs_boot_diag(char *out, unsigned cap)
+    __attribute__((weak_import));
+
+static char usb_boot_diag[96];
+
+int
+j606f_usb_flash_begin(uint32_t total)
+{
+	if (j606f_ufs_boot_begin == 0) {
+		return -1;
+	}
+	return j606f_ufs_boot_begin(total);
+}
+
+int
+j606f_usb_flash_write(uint32_t offset, const uint8_t *buf, uint32_t len)
+{
+	if (j606f_ufs_boot_write == 0) {
+		return -1;
+	}
+	return j606f_ufs_boot_write(offset, (const void *)buf, len);
+}
+
+int
+j606f_usb_flash_end(uint32_t total)
+{
+	if (j606f_ufs_boot_end == 0) {
+		return -1;
+	}
+	return j606f_ufs_boot_end(total);
+}
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
@@ -93,13 +131,23 @@ usb_bus_state(void *ctx, char *out, uint32_t cap)
 	room = cap - at - 1u;
 	if (usb_state_gadget != 0 && room > 0u) {
 		n = (unsigned)snprintf(out + at, cap - at,
-		    " u=%u/%u/%u/%u/%u/%u",
+		    " u=%u/%u/%u/%u/%u/%u bf=%u/%u/%u/%u",
 		    usb_state_gadget->events, usb_state_gadget->setups,
 		    usb_state_gadget->rx_packets,
 		    usb_state_gadget->rx_bytes,
 		    usb_state_gadget->tx_done,
-		    usb_state_gadget->bulk_in_busy);
+		    usb_state_gadget->bulk_in_busy,
+		    usb_state_gadget->flash_state,
+		    usb_state_gadget->flash_got,
+		    usb_state_gadget->flash_total,
+		    usb_state_gadget->flash_err);
 		at += n > room ? room : n;
+		room = cap - at - 1u;
+		if (room > 0u && usb_boot_diag[0] != 0) {
+			n = (unsigned)snprintf(out + at, cap - at,
+			    " bd=%s", usb_boot_diag);
+			at += n > room ? room : n;
+		}
 	}
 	if (at + 2u >= cap) {
 		at = cap - 2u;
@@ -1125,6 +1173,18 @@ usb_stage_dwc3(unsigned int mask)
 				if (j606f_pon_read_spare != 0) {
 					USB_LOG("enum ponr spare=%d",
 					    j606f_pon_read_spare());
+				}
+			}
+			if (usb.gadget.bootinfo_requested != 0u) {
+				usb.gadget.bootinfo_requested = 0;
+				USB_LOG("enum command bootinfo");
+				if (j606f_ufs_boot_locate != 0) {
+					USB_LOG("enum bootinfo rc=%d",
+					    j606f_ufs_boot_locate());
+				}
+				if (j606f_ufs_boot_diag != 0) {
+					j606f_ufs_boot_diag(usb_boot_diag,
+					    sizeof usb_boot_diag);
 				}
 			}
 			if (usb.gadget.state_requested != 0u &&

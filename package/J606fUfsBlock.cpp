@@ -326,7 +326,8 @@ j606f_adopt(void)
 }
 
 static bool
-j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
+j606f_io_blocks_lun(uint8_t lun, uint64_t lba, uint32_t blocks,
+    uint8_t *data, bool write)
 {
 	uint8_t cdb[10];
 	uint32_t done = 0;
@@ -354,7 +355,7 @@ j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
 		if (write) {
 			memcpy(j606f_buf + J606F_DATA_OFF, data + done * j606f_block_size, bytes);
 		}
-		struct j606f_ufs_status st = j606f_command(0, cdb, 10, !write, bytes);
+		struct j606f_ufs_status st = j606f_command(lun, cdb, 10, !write, bytes);
 		if (st.ocs != 0 || st.scsi != 0) {
 			j606f_ufs_bad_status++;
 			return false;
@@ -369,14 +370,21 @@ j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
 }
 
 static bool
-j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
+j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
+{
+	return j606f_io_blocks_lun(0, lba, blocks, data, write);
+}
+
+static bool
+j606f_gpt_find_lun(uint8_t lun, const char *want, uint64_t *first,
+    uint64_t *last)
 {
 	uint8_t header[J606F_BLOCK];
 	uint32_t hdr_crc, hdr_bytes, ent_count, ent_size, blocks;
 	uint64_t ent_lba;
 	uint32_t want_len = (uint32_t)strlen(want);
 
-	if (!j606f_io_blocks(1, 1, header, false)) {
+	if (!j606f_io_blocks_lun(lun, 1, 1, header, false)) {
 		return false;
 	}
 	if (j606f_get_le32(header) != 0x20494645U ||
@@ -402,7 +410,7 @@ j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
 		blocks = J606F_DATA_BYTES / j606f_block_size;
 	}
 	uint8_t *entries = j606f_buf + J606F_DATA_OFF;
-	if (!j606f_io_blocks(ent_lba, blocks, entries, false)) {
+	if (!j606f_io_blocks_lun(lun, ent_lba, blocks, entries, false)) {
 		return false;
 	}
 	uint32_t limit = blocks * j606f_block_size;
@@ -422,6 +430,129 @@ j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
 		}
 	}
 	return false;
+}
+
+static bool
+j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
+{
+	return j606f_gpt_find_lun(0, want, first, last);
+}
+
+// ---------------------------------------------------------------------------
+// boot_a persistence: locate the LUN whose GPT carries "boot_a" and stream a
+// boot image into it.  Used by the USB console "flash <size>" command so a
+// new display_boot image can be written in place and picked up on the next
+// ordinary PSCI reset without going through fastboot.
+static int j606f_boot_lun = -1;
+static uint64_t j606f_boot_first;
+static uint64_t j606f_boot_blocks;
+static uint32_t j606f_boot_total;
+static uint32_t j606f_boot_done;
+static int j606f_boot_rc;
+
+extern "C" int
+j606f_ufs_boot_locate(void)
+{
+	uint64_t first = 0, last = 0;
+
+	if (!j606f_ready || !j606f_gate) {
+		j606f_boot_rc = -1;
+		return -1;
+	}
+	IOLockLock(j606f_gate);
+	j606f_boot_lun = -1;
+	for (uint8_t lun = 0; lun < 8u; lun++) {
+		if (j606f_gpt_find_lun(lun, "boot_a", &first, &last)) {
+			j606f_boot_lun = lun;
+			j606f_boot_first = first;
+			j606f_boot_blocks = last - first + 1ULL;
+			break;
+		}
+	}
+	IOLockUnlock(j606f_gate);
+	if (j606f_boot_lun < 0) {
+		j606f_boot_rc = -2;
+		return -2;
+	}
+	j606f_boot_rc = 0;
+	return 0;
+}
+
+extern "C" int
+j606f_ufs_boot_begin(uint32_t total)
+{
+	j606f_boot_total = total;
+	j606f_boot_done = 0;
+	j606f_boot_rc = 0;
+	if (j606f_boot_lun < 0) {
+		int rc = j606f_ufs_boot_locate();
+		if (rc != 0) {
+			return rc;
+		}
+	}
+	if ((uint64_t)((total + J606F_BLOCK - 1u) / J606F_BLOCK) > j606f_boot_blocks) {
+		j606f_boot_rc = -3;
+		return -3;
+	}
+	return 0;
+}
+
+extern "C" int
+j606f_ufs_boot_write(uint32_t offset, const void *data, uint32_t len)
+{
+	uint64_t lba;
+	bool ok;
+
+	if (!j606f_ready || !j606f_gate || j606f_boot_lun < 0) {
+		j606f_boot_rc = -1;
+		return -1;
+	}
+	if ((offset % J606F_BLOCK) != 0u || (len % J606F_BLOCK) != 0u ||
+	    len == 0u || offset > j606f_boot_total ||
+	    len > j606f_boot_total - offset) {
+		j606f_boot_rc = -2;
+		return -2;
+	}
+	lba = j606f_boot_first + offset / J606F_BLOCK;
+	IOLockLock(j606f_gate);
+	ok = j606f_io_blocks_lun((uint8_t)j606f_boot_lun, lba,
+	    len / J606F_BLOCK, (uint8_t *)data, true);
+	IOLockUnlock(j606f_gate);
+	if (!ok) {
+		j606f_boot_rc = -5;
+		return -5;
+	}
+	j606f_boot_done = offset + len;
+	return 0;
+}
+
+extern "C" int
+j606f_ufs_boot_end(uint32_t total)
+{
+	uint8_t sc_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+	if (!j606f_ready || !j606f_gate || j606f_boot_lun < 0) {
+		j606f_boot_rc = -1;
+		return -1;
+	}
+	(void)total;
+	IOLockLock(j606f_gate);
+	(void)j606f_command((uint8_t)j606f_boot_lun, sc_cdb, 10, 0, 0);
+	IOLockUnlock(j606f_gate);
+	return 0;
+}
+
+extern "C" int
+j606f_ufs_boot_diag(char *out, unsigned cap)
+{
+	if (out == nullptr || cap == 0) {
+		return -1;
+	}
+	snprintf(out, cap, "%d/%llu/%llu/%u/%u/%d",
+	    j606f_boot_lun, (unsigned long long)j606f_boot_first,
+	    (unsigned long long)j606f_boot_blocks, j606f_boot_total,
+	    j606f_boot_done, j606f_boot_rc);
+	return 0;
 }
 
 static bool
