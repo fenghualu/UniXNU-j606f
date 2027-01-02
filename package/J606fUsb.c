@@ -41,7 +41,7 @@ extern int j606f_ufs_boot_end(uint32_t total)
 extern int j606f_ufs_boot_diag(char *out, unsigned cap)
     __attribute__((weak_import));
 
-static char usb_boot_diag[96];
+static char usb_boot_diag[160];
 
 int
 j606f_usb_flash_begin(uint32_t total)

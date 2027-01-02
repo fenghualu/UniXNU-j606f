@@ -452,6 +452,9 @@ static uint32_t j606f_boot_total;
 static uint32_t j606f_boot_done;
 static int j606f_boot_rc;
 static int j606f_boot_slots;
+static uint8_t j606f_boot_head[J606F_BLOCK];
+static uint8_t j606f_boot_rd[J606F_BLOCK];
+static int j606f_boot_verify;
 
 static int
 j606f_boot_find_slot(const char *name, int slot)
@@ -540,6 +543,9 @@ j606f_ufs_boot_write(uint32_t offset, const void *data, uint32_t len)
 	}
 	block = offset / J606F_BLOCK;
 	count = len / J606F_BLOCK;
+	if (offset == 0u) {
+		memcpy(j606f_boot_head, data, J606F_BLOCK);
+	}
 	IOLockLock(j606f_gate);
 	for (int i = 0; i < 2 && ok; i++) {
 		if (j606f_boot_lun[i] < 0) {
@@ -568,6 +574,7 @@ j606f_ufs_boot_end(uint32_t total)
 		return -1;
 	}
 	(void)total;
+	j606f_boot_verify = 1;
 	IOLockLock(j606f_gate);
 	for (int i = 0; i < 2; i++) {
 		if (j606f_boot_lun[i] >= 0) {
@@ -575,7 +582,26 @@ j606f_ufs_boot_end(uint32_t total)
 			    sc_cdb, 10, 0, 0);
 		}
 	}
+	/* Read the first block back from every slot and compare it with the
+	 * block that was written: tells us whether the write really reached
+	 * the flash (ABL kept booting Android after the previous flash, so
+	 * the write path itself is the suspect). */
+	for (int i = 0; i < 2; i++) {
+		if (j606f_boot_lun[i] < 0) {
+			continue;
+		}
+		memset(j606f_boot_rd, 0, J606F_BLOCK);
+		if (!j606f_io_blocks_lun((uint8_t)j606f_boot_lun[i],
+		    j606f_boot_first[i], 1, j606f_boot_rd, false) ||
+		    memcmp(j606f_boot_rd, j606f_boot_head, J606F_BLOCK) != 0) {
+			j606f_boot_verify = 0;
+		}
+	}
 	IOLockUnlock(j606f_gate);
+	if (!j606f_boot_verify) {
+		j606f_boot_rc = -6;
+		return -6;
+	}
 	return 0;
 }
 
@@ -585,12 +611,15 @@ j606f_ufs_boot_diag(char *out, unsigned cap)
 	if (out == nullptr || cap == 0) {
 		return -1;
 	}
-	snprintf(out, cap, "a=%d/%llu/%llu b=%d/%llu/%llu t=%u d=%u rc=%d",
+	snprintf(out, cap,
+	    "a=%d/%llu/%llu b=%d/%llu/%llu t=%u d=%u rc=%d v=%d h=%02x%02x%02x%02x",
 	    j606f_boot_lun[0], (unsigned long long)j606f_boot_first[0],
 	    (unsigned long long)j606f_boot_blocks[0],
 	    j606f_boot_lun[1], (unsigned long long)j606f_boot_first[1],
 	    (unsigned long long)j606f_boot_blocks[1],
-	    j606f_boot_total, j606f_boot_done, j606f_boot_rc);
+	    j606f_boot_total, j606f_boot_done, j606f_boot_rc,
+	    j606f_boot_verify, j606f_boot_rd[0], j606f_boot_rd[1],
+	    j606f_boot_rd[2], j606f_boot_rd[3]);
 	return 0;
 }
 
