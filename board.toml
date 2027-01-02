@@ -182,7 +182,7 @@ kernel_args = [
   # 3 + event polling); 0 disables.
   "j606f-touch=3",
   # Backlight bring-up mask (1 DSI test pulse, 2 OS service, 3 both).
-  "j606f-bl=1",
+  "j606f-bl=3",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
