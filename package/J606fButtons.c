@@ -45,11 +45,26 @@ extern void thread_terminate(thread_t thread) __attribute__((noreturn));
 #define JB_SPMI_STATUS_DONE (1u << 0)
 #define JB_SPMI_STATUS_ERRORS 0x0eu
 #define JB_SPMI_CMD_READ 15u
+#define JB_SPMI_CMD_WRITE 14u
+#define JB_SPMI_CH_CMD 0x00u
+#define JB_SPMI_CH_STATUS 0x08u
+#define JB_SPMI_CH_WDATA0 0x10u
 #define JB_SPMI_POLL_LIMIT 10000u
+/* SPMI PMIC arbiter "chnls" window (write/direct channel region): v5 uses
+ * 0x10000 per APID, v7 uses 0x1000 per APID (DT reg-names "chnls"). */
+#define JB_SPMI_RW_BASE 0x01e00000u
 
 /* PM6125 status bytes (peripheral<<8 | register). */
 #define JB_PM6125_PON_STATUS 0x0810u
 #define JB_PM6125_GPIO5_STATUS 0xc410u
+#define JB_PM6125_PON_PPID 0x08u
+/* PM6125 PON (DT qcom,store-hard-reset-reason): warm-reset reason spare.
+ * Mainline qcom-pon "qcom,pm8998-pon" = gen2, shift 1; pm6125.dtsi has
+ * mode-bootloader = <0x2>, so the field is (0x2 << 1). */
+#define JB_PON_SOFT_RB_SPARE 0x8fu
+#define JB_PON_REASON_SHIFT 1u
+#define JB_PON_REASON_MASK (0xfeu)
+#define JB_PON_REASON_BOOTLOADER 0x2u
 
 #define JB_BTN_ARG "j606f-buttons"
 #define JB_BTN_POLL_MS 20u
@@ -68,6 +83,7 @@ struct jb_spmi {
 	uintptr_t core;
 	uintptr_t cnfg;
 	uintptr_t obs;
+	uintptr_t rw;
 	uint32_t map_offset;
 	uint32_t stride;
 	uint32_t count;
@@ -80,6 +96,8 @@ static int jb_btn_launched;
 static jb_buttons_callback jb_btn_callback;
 static int jb_btn_last_pon;
 static int jb_btn_last_gpio;
+/* [0] soft_rb_spare before, [1] value written, [2] write rc, [3] readback */
+volatile uint32_t j606f_pon_state[4];
 
 static uint32_t
 jb_rd32(uintptr_t base, uint32_t off)
@@ -177,6 +195,91 @@ jb_spmi_read8(uint32_t ppid, uint32_t offset)
 	}
 	__asm__ volatile("dmb sy" ::: "memory");
 	return (int)(jb_rd32(channel, JB_SPMI_OBS_RDATA0) & 0xffu);
+}
+
+/* Single-byte SPMI register write through the arbiter's channel ("chnls")
+ * window with opcode 14 (PMIC_ARB_OP_WRITE): byte in WDATA0, then CMD. */
+static int
+jb_spmi_write8(uint32_t ppid, uint32_t offset, uint32_t value)
+{
+	uint16_t apid;
+	uintptr_t channel;
+	uint32_t command, status = 0, i, stride;
+	uintptr_t phys;
+
+	if (!jb_spmi.ready) {
+		return -1;
+	}
+	apid = jb_spmi.map[ppid & 0xfffu];
+	if (apid == 0xffffu) {
+		return -1;
+	}
+	/* v5: 0x10000 per APID, v7: 0x1000 per APID (page aligned). */
+	stride = (jb_spmi.map_offset == JB_SPMI_MAP_V5) ? 0x10000u : 0x1000u;
+	phys = JB_SPMI_RW_BASE + stride * (uint32_t)apid;
+	channel = jb_spmi.rw;
+	if (channel == 0u || (channel & 0xfffu) != 0u) {
+		channel = ml_io_map(phys, 0x1000u);
+		if (channel == 0u) {
+			return -4;
+		}
+		jb_spmi.rw = channel;
+	}
+	jb_wr32(channel, JB_SPMI_CH_WDATA0, value & 0xffu);
+	command = (JB_SPMI_CMD_WRITE << 27) | ((offset & 0xffu) << 4);
+	jb_wr32(channel, JB_SPMI_CH_CMD, command);
+	__asm__ volatile("dsb sy" ::: "memory");
+	for (i = 0; i < JB_SPMI_POLL_LIMIT; i++) {
+		status = jb_rd32(channel, JB_SPMI_CH_STATUS);
+		if (status & JB_SPMI_STATUS_DONE) {
+			break;
+		}
+		IODelay(1);
+	}
+	if ((status & JB_SPMI_STATUS_DONE) == 0u) {
+		return -2;
+	}
+	if (status & JB_SPMI_STATUS_ERRORS) {
+		return -3;
+	}
+	return 0;
+}
+
+/* Store the bootloader restart reason in the PM6125 PON warm-reset spare
+ * (register 0x8f) so the stock ABL re-enters fastboot on the next reset.
+ * Mirrors mainline qcom-pon (pm8998/gen2, shift 1) + pm6125.dtsi
+ * mode-bootloader = <0x2>: bits 7:1 = 0x2 << 1, bit 0 preserved. */
+int
+j606f_pon_restart_bootloader(void)
+{
+	int old = -1, rc;
+
+	if (!jb_spmi.ready) {
+		if (!jb_spmi_open()) {
+			j606f_pon_state[2] = 0x80000001u;
+			return -1;
+		}
+	}
+	old = jb_spmi_read8(JB_PM6125_PON_PPID, JB_PON_SOFT_RB_SPARE);
+	if (old < 0) {
+		j606f_pon_state[0] = (uint32_t)old;
+		j606f_pon_state[2] = 0x80000002u;
+		return -2;
+	}
+	uint32_t value = ((uint32_t)old & ~JB_PON_REASON_MASK) |
+	    (JB_PON_REASON_BOOTLOADER << JB_PON_REASON_SHIFT);
+	rc = jb_spmi_write8(JB_PM6125_PON_PPID, JB_PON_SOFT_RB_SPARE, value);
+	j606f_pon_state[0] = (uint32_t)old;
+	j606f_pon_state[1] = value;
+	j606f_pon_state[2] = (uint32_t)rc;
+	j606f_pon_state[3] = 0xffffffffu;
+	if (rc == 0) {
+		int rb = jb_spmi_read8(JB_PM6125_PON_PPID,
+		    JB_PON_SOFT_RB_SPARE);
+		j606f_pon_state[3] = (rb < 0) ? 0xffffffffu :
+		    (uint32_t)rb;
+	}
+	return rc;
 }
 
 static uint32_t
@@ -300,11 +403,14 @@ j606f_buttons_diag(char *out, unsigned cap)
 	if (out == 0 || cap < 24u) {
 		return 0u;
 	}
-	if (!jb_btn_launched) {
+	if (!jb_btn_launched && j606f_pon_state[2] == 0u) {
 		out[0] = 0;
 		return 0u;
 	}
-	return (unsigned)snprintf(out, cap, "bt=%u/%u/%x/%u",
+	return (unsigned)snprintf(out, cap,
+	    "bt=%u/%u/%x/%u pon=%x/%x/%x/%x",
 	    j606f_buttons_state[0], j606f_buttons_state[1],
-	    j606f_buttons_state[2], j606f_buttons_state[3]);
+	    j606f_buttons_state[2], j606f_buttons_state[3],
+	    j606f_pon_state[0], j606f_pon_state[1],
+	    j606f_pon_state[2], j606f_pon_state[3]);
 }
