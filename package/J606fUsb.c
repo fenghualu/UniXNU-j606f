@@ -28,6 +28,7 @@ extern void IOSleep(unsigned int milliseconds);
 extern void thread_terminate(thread_t thread);
 extern void FlushPoC_DcacheRegion(vm_offset_t, size_t);
 static int j606f_reset_recovery(void);
+static int j606f_reset_fastboot(void);
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
