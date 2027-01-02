@@ -312,6 +312,24 @@ jb_spmi_write8(uint32_t ppid, uint32_t offset, uint32_t value)
 	return 0;
 }
 
+/* Read-only probe of the PON warm-reset spare byte.  It also runs
+ * jb_spmi_open() so the state line reports the PON APID and its owner
+ * (pa=) before any write is attempted. */
+int
+j606f_pon_read_spare(void)
+{
+	int value;
+
+	if (!jb_spmi.ready) {
+		if (!jb_spmi_open()) {
+			return -1;
+		}
+	}
+	value = jb_spmi_read8(JB_PM6125_PON_PPID, JB_PON_SOFT_RB_SPARE);
+	j606f_pon_state[0] = (uint32_t)value;
+	return value;
+}
+
 /* Store the bootloader restart reason in the PM6125 PON warm-reset spare
  * (register 0x8f) so the stock ABL re-enters fastboot on the next reset.
  * Mirrors mainline qcom-pon (pm8998/gen2, shift 1) + pm6125.dtsi
@@ -476,7 +494,7 @@ j606f_buttons_diag(char *out, unsigned cap)
 	}
 	if (!jb_btn_launched && j606f_pon_state[0] == 0u &&
 	    j606f_pon_state[1] == 0u && j606f_pon_state[2] == 0u &&
-	    j606f_pon_state[3] == 0u) {
+	    j606f_pon_state[3] == 0u && j606f_pon_state[4] == 0u) {
 		out[0] = 0;
 		return 0u;
 	}

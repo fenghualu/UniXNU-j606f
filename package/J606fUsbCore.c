@@ -355,6 +355,12 @@ usb32_command(struct j606f_usb_gadget *g)
 		usb32_log(g, "command pon", n, 0);
 		return;
 	}
+	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'n' &&
+	    cmd[3] == 'r') {
+		g->pon_read_requested = 1u;
+		usb32_log(g, "command ponr", n, 0);
+		return;
+	}
 	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'i' && cmd[2] == 'n' &&
 	    cmd[3] == 'g') {
 		usb32_log(g, "command ping", n, 0);

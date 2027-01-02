@@ -95,6 +95,7 @@ struct j606f_usb_gadget {
 	uint32_t reboot_requested;
 	uint32_t fastboot_requested;
 	uint32_t pon_requested;
+	uint32_t pon_read_requested;
 	uint32_t rx_packets;
 	uint32_t rx_bytes;
 	uint32_t tx_done;

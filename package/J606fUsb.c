@@ -30,6 +30,7 @@ extern void FlushPoC_DcacheRegion(vm_offset_t, size_t);
 static int j606f_reset_recovery(void);
 static int j606f_reset_fastboot(void);
 extern int j606f_pon_restart_bootloader(void) __attribute__((weak_import));
+extern int j606f_pon_read_spare(void) __attribute__((weak_import));
 extern void *IOMallocContiguous(vm_size_t size, vm_size_t alignment,
     uint64_t *physicalAddress);
 
@@ -1116,6 +1117,14 @@ usb_stage_dwc3(unsigned int mask)
 				if (j606f_pon_restart_bootloader != 0) {
 					USB_LOG("enum pon rc=%d",
 					    j606f_pon_restart_bootloader());
+				}
+			}
+			if (usb.gadget.pon_read_requested != 0u) {
+				usb.gadget.pon_read_requested = 0;
+				USB_LOG("enum command ponr");
+				if (j606f_pon_read_spare != 0) {
+					USB_LOG("enum ponr spare=%d",
+					    j606f_pon_read_spare());
 				}
 			}
 			if (usb.gadget.state_requested != 0u &&
