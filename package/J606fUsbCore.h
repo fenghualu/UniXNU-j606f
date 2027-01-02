@@ -93,18 +93,6 @@ struct j606f_usb_gadget {
 	uint32_t line_len;
 	uint8_t line[J606F_USB_LINE_MAX];
 	uint32_t reboot_requested;
-	uint32_t fastboot_requested;
-	uint32_t pon_requested;
-	uint32_t pon_read_requested;
-	uint32_t bootinfo_requested;
-	/* Streaming boot image upload: flash_state 0 idle, 1 receiving,
-	 * 2 done, 3 error (flash_err = positive error code). */
-	uint32_t flash_state;
-	uint32_t flash_err;
-	uint32_t flash_total;
-	uint32_t flash_got;
-	uint32_t flash_buf_len;
-	uint8_t flash_buf[4096u];
 	uint32_t rx_packets;
 	uint32_t rx_bytes;
 	uint32_t tx_done;

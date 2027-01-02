@@ -171,14 +171,6 @@ kernel_args = [
   # Publish the SM6115 UFS IOBlockStorageDevice and SHNGROOT OS/SystemOS
   # windows for the original IOStorageFamily / APFS root mount.
   "native-ufs-root=1",
-  # Allow UFS block writes: the USB console reboot.fastboot command writes the
-  # BCB "bootonce-bootloader" into misc so the stock ABL re-enters fastboot
-  # without the physical Power+Volume-Down chord.
-  # Disabled while bisecting the stall before user space: publishing the UFS
-  # block device writable (j606f-ufs-write=1) is the first change after the
-  # last kernel that reached launchd.  The USB console "flash" command does
-  # not need it (j606f_ufs_boot_write calls io_blocks directly).
-  # "j606f-ufs-write=1",
   "j606f-skip-rootauth=1",
   # SM6115 USB debug console (CDC-ACM, host COM port; 15 = audit+PHY+DWC3+enum).
   "j606f-usb=15",
@@ -186,7 +178,7 @@ kernel_args = [
   # 3 + event polling); 0 disables.
   "j606f-touch=3",
   # Backlight bring-up mask (1 DSI test pulse, 2 OS service, 3 both).
-  "j606f-bl=3",
+  "j606f-bl=1",
   # Original Legacy display on the real GOP framebuffer (1200x2000, 32 bpp)
   # with CPU presentation, unit scale 1 and the fixed 60 Hz work tick. No GPU
   # hand-off and no panel timing are enabled.
@@ -214,12 +206,11 @@ kernel_args = [
 panic_screen = true
 
 # Panic screen (and its helper code) lives in a dedicated zero-filled cave in
-# executable padding, large enough for the full screen routine. The bootloader
-# reboot.fastboot archive grew __TEXT_EXEC by one page, moving __KLD to
-# 0xfffffff007a78000; its __text ends at 0xfffffff007a79144, so the 0x2eb0-byte
-# zero tail starts the cave at 0xfffffff007a79150 (limit 0x2330 bytes below
-# 0xfffffff007a7c000).
-entry_probe_panic_cave = "0xfffffff007a79150"
+# executable padding, large enough for the full screen routine. With the
+# j606f UFS probe archive linked in, __TEXT_EXEC's tail padding shrank to
+# 0x1f70 bytes; use the 0x2eb0-byte zero tail of the executable __KLD segment
+# (its __text ends at 0xfffffff007a19144), still below the 0x2330-byte limit.
+entry_probe_panic_cave = "0xfffffff007a75150"
 
 [payload.adt]
 # iPad7,1 (17.7.11 / 21H461) chip-id; the platform seed is supplied by the

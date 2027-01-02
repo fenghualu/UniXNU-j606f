@@ -313,15 +313,6 @@ usb32_send_bulk_in(struct j606f_usb_gadget *g, const char *text,
 	return 0;
 }
 
-/* Boot image streaming hooks, bound by J606fUsb.c (which forwards to the
- * UFS block driver's boot_a writer). */
-extern int j606f_usb_flash_begin(uint32_t total)
-    __attribute__((weak_import));
-extern int j606f_usb_flash_write(uint32_t offset, const uint8_t *buf,
-    uint32_t len) __attribute__((weak_import));
-extern int j606f_usb_flash_end(uint32_t total)
-    __attribute__((weak_import));
-
 static void
 usb32_command(struct j606f_usb_gadget *g)
 {
@@ -338,80 +329,6 @@ usb32_command(struct j606f_usb_gadget *g)
 	    cmd[12] == 'e' && cmd[13] == 'r' && cmd[14] == 'y') {
 		g->reboot_requested = 1u;
 		usb32_log(g, "command reboot.recovery", n, 0);
-		return;
-	}
-	if (n == 15u && cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'b' &&
-	    cmd[3] == 'o' && cmd[4] == 'o' && cmd[5] == 't' &&
-	    cmd[6] == '.' && cmd[7] == 'f' && cmd[8] == 'a' &&
-	    cmd[9] == 's' && cmd[10] == 't' && cmd[11] == 'b' &&
-	    cmd[12] == 'o' && cmd[13] == 'o' && cmd[14] == 't') {
-		g->fastboot_requested = 1u;
-		usb32_log(g, "command reboot.fastboot", n, 0);
-		return;
-	}
-	if (n == 17u && cmd[0] == 'r' && cmd[1] == 'e' && cmd[2] == 'b' &&
-	    cmd[3] == 'o' && cmd[4] == 'o' && cmd[5] == 't' &&
-	    cmd[6] == '.' && cmd[7] == 'b' && cmd[8] == 'o' &&
-	    cmd[9] == 'o' && cmd[10] == 't' && cmd[11] == 'l' &&
-	    cmd[12] == 'o' && cmd[13] == 'a' && cmd[14] == 'd' &&
-	    cmd[15] == 'e' && cmd[16] == 'r') {
-		g->fastboot_requested = 1u;
-		usb32_log(g, "command reboot.bootloader", n, 0);
-		return;
-	}
-	if (n == 3u && cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'n') {
-		g->pon_requested = 1u;
-		usb32_log(g, "command pon", n, 0);
-		return;
-	}
-	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'o' && cmd[2] == 'n' &&
-	    cmd[3] == 'r') {
-		g->pon_read_requested = 1u;
-		usb32_log(g, "command ponr", n, 0);
-		return;
-	}
-	if (n == 8u && cmd[0] == 'b' && cmd[1] == 'o' && cmd[2] == 'o' &&
-	    cmd[3] == 't' && cmd[4] == 'i' && cmd[5] == 'n' &&
-	    cmd[6] == 'f' && cmd[7] == 'o') {
-		g->bootinfo_requested = 1u;
-		usb32_log(g, "command bootinfo", n, 0);
-		return;
-	}
-	if (n > 6u && cmd[0] == 'f' && cmd[1] == 'l' && cmd[2] == 'a' &&
-	    cmd[3] == 's' && cmd[4] == 'h' && cmd[5] == ' ') {
-		uint32_t total = 0u, i;
-		int ok = 1;
-
-		for (i = 6u; i < n; i++) {
-			if (cmd[i] < '0' || cmd[i] > '9') {
-				ok = 0;
-				break;
-			}
-			total = total * 10u + (uint32_t)(cmd[i] - '0');
-		}
-		if (!ok || total == 0u || (total & 4095u) != 0u ||
-		    j606f_usb_flash_begin == 0) {
-			g->flash_state = 3u;
-			g->flash_err = 1u;
-			(void)usb32_send_bulk_in(g, "flash-bad\n", 10u);
-			return;
-		}
-		g->flash_total = total;
-		g->flash_got = 0u;
-		g->flash_buf_len = 0u;
-		g->flash_err = 0u;
-		g->flash_state = 1u;
-		{
-			int rc = j606f_usb_flash_begin(total);
-			if (rc != 0) {
-				g->flash_state = 3u;
-				g->flash_err = (uint32_t)(-rc);
-				(void)usb32_send_bulk_in(g, "flash-err\n", 10u);
-				return;
-			}
-		}
-		usb32_log(g, "flash start", total, 0);
-		(void)usb32_send_bulk_in(g, "flashing\n", 9u);
 		return;
 	}
 	if (n == 4u && cmd[0] == 'p' && cmd[1] == 'i' && cmd[2] == 'n' &&
@@ -431,62 +348,11 @@ usb32_command(struct j606f_usb_gadget *g)
 }
 
 static void
-usb32_flash_feed(struct j606f_usb_gadget *g, const uint8_t *data,
-    uint32_t length)
-{
-	uint32_t i = 0u;
-
-	while (i < length && g->flash_state == 1u) {
-		uint32_t room = 4096u - g->flash_buf_len;
-		uint32_t take = length - i;
-		uint32_t k;
-
-		if (take > room) {
-			take = room;
-		}
-		for (k = 0u; k < take; k++) {
-			g->flash_buf[g->flash_buf_len + k] = data[i + k];
-		}
-		g->flash_buf_len += take;
-		g->flash_got += take;
-		i += take;
-		if (g->flash_buf_len == 4096u) {
-			int rc = j606f_usb_flash_write == 0 ? -1 :
-			    j606f_usb_flash_write(g->flash_got - 4096u,
-			    g->flash_buf, 4096u);
-			if (rc != 0) {
-				g->flash_state = 3u;
-				g->flash_err = (uint32_t)(-rc);
-				return;
-			}
-			g->flash_buf_len = 0u;
-		}
-	}
-	if (g->flash_state == 1u && g->flash_got == g->flash_total) {
-		int rc;
-
-		if (g->flash_buf_len != 0u) {
-			g->flash_state = 3u;
-			g->flash_err = 9u;
-			return;
-		}
-		rc = j606f_usb_flash_end == 0 ? -1 :
-		    j606f_usb_flash_end(g->flash_total);
-		g->flash_state = (rc == 0) ? 2u : 3u;
-		g->flash_err = (rc == 0) ? 0u : (uint32_t)(-rc);
-	}
-}
-
-static void
 usb32_feed_line(struct j606f_usb_gadget *g, const uint8_t *data,
     uint32_t length)
 {
 	uint32_t i;
 
-	if (g->flash_state == 1u) {
-		usb32_flash_feed(g, data, length);
-		return;
-	}
 	for (i = 0; i < length; i++) {
 		uint8_t c = data[i];
 
@@ -1138,14 +1004,6 @@ j606f_usb_gadget_init(struct j606f_usb_gadget *g,
 	g->out_rsc = 0;
 	g->in_rsc = 0;
 	g->state_requested = 0;
-	g->pon_requested = 0;
-	g->pon_read_requested = 0;
-	g->bootinfo_requested = 0;
-	g->flash_state = 0;
-	g->flash_err = 0;
-	g->flash_total = 0;
-	g->flash_got = 0;
-	g->flash_buf_len = 0;
 }
 
 int

@@ -237,10 +237,7 @@ j606f_command(uint8_t lun, const uint8_t *cdb, uint32_t cdb_len,
 	uint64_t ucd_phys = j606f_phys + J606F_UCD_OFF;
 	uint32_t dir = length ? (to_host ? 2U : 1U) : 0U;
 
-	/* Keep the DATA area intact for WRITE(10): j606f_io_blocks placed the
-	 * payload at J606F_DATA_OFF before calling us (first 8 KiB hold the
-	 * UTRD/UCD/PRDT and are cleared). */
-	memset(j606f_buf, 0, (length != 0u && !to_host) ? J606F_DATA_OFF : J606F_BUF_BYTES);
+	memset(j606f_buf, 0, J606F_BUF_BYTES);
 	ucd[0] = 0x01;
 	ucd[1] = to_host ? 0x40 : 0x00;
 	ucd[2] = lun;
@@ -326,8 +323,7 @@ j606f_adopt(void)
 }
 
 static bool
-j606f_io_blocks_lun(uint8_t lun, uint64_t lba, uint32_t blocks,
-    uint8_t *data, bool write)
+j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
 {
 	uint8_t cdb[10];
 	uint32_t done = 0;
@@ -355,7 +351,7 @@ j606f_io_blocks_lun(uint8_t lun, uint64_t lba, uint32_t blocks,
 		if (write) {
 			memcpy(j606f_buf + J606F_DATA_OFF, data + done * j606f_block_size, bytes);
 		}
-		struct j606f_ufs_status st = j606f_command(lun, cdb, 10, !write, bytes);
+		struct j606f_ufs_status st = j606f_command(0, cdb, 10, !write, bytes);
 		if (st.ocs != 0 || st.scsi != 0) {
 			j606f_ufs_bad_status++;
 			return false;
@@ -370,21 +366,13 @@ j606f_io_blocks_lun(uint8_t lun, uint64_t lba, uint32_t blocks,
 }
 
 static bool
-j606f_io_blocks(uint64_t lba, uint32_t blocks, uint8_t *data, bool write)
-{
-	return j606f_io_blocks_lun(0, lba, blocks, data, write);
-}
-
-static bool
-j606f_gpt_find_lun(uint8_t lun, const char *want, uint64_t *first,
-    uint64_t *last)
+j606f_discover_userdata(uint64_t *first, uint64_t *last)
 {
 	uint8_t header[J606F_BLOCK];
 	uint32_t hdr_crc, hdr_bytes, ent_count, ent_size, blocks;
 	uint64_t ent_lba;
-	uint32_t want_len = (uint32_t)strlen(want);
 
-	if (!j606f_io_blocks_lun(lun, 1, 1, header, false)) {
+	if (!j606f_io_blocks(1, 1, header, false)) {
 		return false;
 	}
 	if (j606f_get_le32(header) != 0x20494645U ||
@@ -410,289 +398,31 @@ j606f_gpt_find_lun(uint8_t lun, const char *want, uint64_t *first,
 		blocks = J606F_DATA_BYTES / j606f_block_size;
 	}
 	uint8_t *entries = j606f_buf + J606F_DATA_OFF;
-	if (!j606f_io_blocks_lun(lun, ent_lba, blocks, entries, false)) {
+	if (!j606f_io_blocks(ent_lba, blocks, entries, false)) {
 		return false;
 	}
 	uint32_t limit = blocks * j606f_block_size;
-	for (uint32_t i = 0; i < ent_count && (i + 1U) * 128U <= limit; i++) {
-		const uint8_t *e = entries + i * 128U;
-		bool ok = true;
-		for (uint32_t c = 0; c < want_len && c < 32; c++) {
-			if (e[56 + 2 * c] != (uint8_t)want[c] || e[57 + 2 * c] != 0) {
-				ok = false;
-				break;
-			}
-		}
-		if (ok && (want_len >= 32 || (e[56 + 2 * want_len] == 0 && e[57 + 2 * want_len] == 0))) {
-			*first = j606f_get_le64(e + 32);
-			*last = j606f_get_le64(e + 40);
-			return *last > *first && *last <= J606F_MAX_LBA;
-		}
-	}
-	return false;
-}
-
-static bool
-j606f_gpt_find(const char *want, uint64_t *first, uint64_t *last)
-{
-	return j606f_gpt_find_lun(0, want, first, last);
-}
-
-// ---------------------------------------------------------------------------
-// boot slot persistence: locate the LUNs whose GPT carry "boot_a" / "boot_b"
-// and stream a boot image into every found slot (the active slot is unknown
-// to us: the stock ABL booted Android from the other slot after boot_a was
-// written).  Used by the USB console "flash <size>" command so a new
-// display_boot image is picked up on the next ordinary PSCI reset without
-// going through fastboot.
-static int j606f_boot_lun[2] = { -1, -1 };
-static uint64_t j606f_boot_first[2];
-static uint64_t j606f_boot_blocks[2];
-static uint32_t j606f_boot_total;
-static uint32_t j606f_boot_done;
-static int j606f_boot_rc;
-static int j606f_boot_slots;
-static uint8_t j606f_boot_head[J606F_BLOCK];
-static uint8_t j606f_boot_rd[J606F_BLOCK];
-static int j606f_boot_verify;
-
-static int
-j606f_boot_find_slot(const char *name, int slot)
-{
-	uint64_t first = 0, last = 0;
-
-	j606f_boot_lun[slot] = -1;
-	for (uint8_t lun = 0; lun < 8u; lun++) {
-		if (j606f_gpt_find_lun(lun, name, &first, &last)) {
-			j606f_boot_lun[slot] = lun;
-			j606f_boot_first[slot] = first;
-			j606f_boot_blocks[slot] = last - first + 1ULL;
-			return 0;
-		}
-	}
-	return -1;
-}
-
-extern "C" int
-j606f_ufs_boot_locate(void)
-{
-	int found = 0;
-
-	if (!j606f_ready || !j606f_gate) {
-		j606f_boot_rc = -1;
-		return -1;
-	}
-	IOLockLock(j606f_gate);
-	if (j606f_boot_find_slot("boot_a", 0) == 0) {
-		found++;
-	}
-	if (j606f_boot_find_slot("boot_b", 1) == 0) {
-		found++;
-	}
-	IOLockUnlock(j606f_gate);
-	j606f_boot_slots = found;
-	if (found == 0) {
-		j606f_boot_rc = -2;
-		return -2;
-	}
-	j606f_boot_rc = 0;
-	return 0;
-}
-
-extern "C" int
-j606f_ufs_boot_begin(uint32_t total)
-{
-	uint64_t need;
-
-	j606f_boot_total = total;
-	j606f_boot_done = 0;
-	j606f_boot_rc = 0;
-	if (j606f_boot_slots == 0) {
-		int rc = j606f_ufs_boot_locate();
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	need = (total + J606F_BLOCK - 1u) / J606F_BLOCK;
-	for (int i = 0; i < 2; i++) {
-		if (j606f_boot_lun[i] >= 0 &&
-		    need > j606f_boot_blocks[i]) {
-			j606f_boot_rc = -3;
-			return -3;
-		}
-	}
-	return 0;
-}
-
-extern "C" int
-j606f_ufs_boot_write(uint32_t offset, const void *data, uint32_t len)
-{
-	uint64_t block;
-	uint32_t count;
-	bool ok = true;
-
-	if (!j606f_ready || !j606f_gate || j606f_boot_slots == 0) {
-		j606f_boot_rc = -1;
-		return -1;
-	}
-	if ((offset % J606F_BLOCK) != 0u || (len % J606F_BLOCK) != 0u ||
-	    len == 0u || offset > j606f_boot_total ||
-	    len > j606f_boot_total - offset) {
-		j606f_boot_rc = -2;
-		return -2;
-	}
-	block = offset / J606F_BLOCK;
-	count = len / J606F_BLOCK;
-	if (offset == 0u) {
-		memcpy(j606f_boot_head, data, J606F_BLOCK);
-	}
-	IOLockLock(j606f_gate);
-	for (int i = 0; i < 2 && ok; i++) {
-		if (j606f_boot_lun[i] < 0) {
-			continue;
-		}
-		ok = j606f_io_blocks_lun((uint8_t)j606f_boot_lun[i],
-		    j606f_boot_first[i] + block, count,
-		    (uint8_t *)data, true);
-	}
-	IOLockUnlock(j606f_gate);
-	if (!ok) {
-		j606f_boot_rc = -5;
-		return -5;
-	}
-	j606f_boot_done = offset + len;
-	return 0;
-}
-
-extern "C" int
-j606f_ufs_boot_end(uint32_t total)
-{
-	uint8_t sc_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-
-	if (!j606f_ready || !j606f_gate || j606f_boot_slots == 0) {
-		j606f_boot_rc = -1;
-		return -1;
-	}
-	(void)total;
-	j606f_boot_verify = 1;
-	IOLockLock(j606f_gate);
-	for (int i = 0; i < 2; i++) {
-		if (j606f_boot_lun[i] >= 0) {
-			(void)j606f_command((uint8_t)j606f_boot_lun[i],
-			    sc_cdb, 10, 0, 0);
-		}
-	}
-	/* Read the first block back from every slot and compare it with the
-	 * block that was written: tells us whether the write really reached
-	 * the flash (ABL kept booting Android after the previous flash, so
-	 * the write path itself is the suspect). */
-	for (int i = 0; i < 2; i++) {
-		if (j606f_boot_lun[i] < 0) {
-			continue;
-		}
-		memset(j606f_boot_rd, 0, J606F_BLOCK);
-		if (!j606f_io_blocks_lun((uint8_t)j606f_boot_lun[i],
-		    j606f_boot_first[i], 1, j606f_boot_rd, false) ||
-		    memcmp(j606f_boot_rd, j606f_boot_head, J606F_BLOCK) != 0) {
-			j606f_boot_verify = 0;
-		}
-	}
-	IOLockUnlock(j606f_gate);
-	if (!j606f_boot_verify) {
-		j606f_boot_rc = -6;
-		return -6;
-	}
-	return 0;
-}
-
-extern "C" int
-j606f_ufs_boot_diag(char *out, unsigned cap)
-{
-	if (out == nullptr || cap == 0) {
-		return -1;
-	}
-	snprintf(out, cap,
-	    "a=%d/%llu/%llu b=%d/%llu/%llu t=%u d=%u rc=%d v=%d h=%02x%02x%02x%02x",
-	    j606f_boot_lun[0], (unsigned long long)j606f_boot_first[0],
-	    (unsigned long long)j606f_boot_blocks[0],
-	    j606f_boot_lun[1], (unsigned long long)j606f_boot_first[1],
-	    (unsigned long long)j606f_boot_blocks[1],
-	    j606f_boot_total, j606f_boot_done, j606f_boot_rc,
-	    j606f_boot_verify, j606f_boot_rd[0], j606f_boot_rd[1],
-	    j606f_boot_rd[2], j606f_boot_rd[3]);
-	return 0;
-}
-
-static bool
-j606f_discover_userdata(uint64_t *first, uint64_t *last)
-{
 	static const char *const names[] = { "unixnu-os", "userdata" };
 	for (unsigned name_index = 0; name_index < 2; name_index++) {
-		if (j606f_gpt_find(names[name_index], first, last)) {
-			return true;
+		const char *want = names[name_index];
+		uint32_t want_len = (uint32_t)strlen(want);
+		for (uint32_t i = 0; i < ent_count && (i + 1U) * 128U <= limit; i++) {
+			const uint8_t *e = entries + i * 128U;
+			bool ok = true;
+			for (uint32_t c = 0; c < want_len && c < 32; c++) {
+				if (e[56 + 2 * c] != (uint8_t)want[c] || e[57 + 2 * c] != 0) {
+					ok = false;
+					break;
+				}
+			}
+			if (ok && (want_len >= 32 || (e[56 + 2 * want_len] == 0 && e[57 + 2 * want_len] == 0))) {
+				*first = j606f_get_le64(e + 32);
+				*last = j606f_get_le64(e + 40);
+				return *last > *first && *last <= J606F_MAX_LBA;
+			}
 		}
 	}
 	return false;
-}
-
-// Ask the stock ABL for fastboot on the next reset: write the Android BCB
-// command "bootonce-bootloader" into the first 32 bytes of the "misc" GPT
-// partition. This is what Android's reboot-bootloader leaves behind; the IMEM
-// restart-reason cookie (0x77665500) is not honoured by this ABL. The rest of
-// the misc block is preserved. Requires j606f-ufs-write=1 for the published
-// block device; direct calls from the USB console use the same flag.
-static uint8_t j606f_bcb_block[J606F_BLOCK];
-
-extern "C" int
-j606f_ufs_reboot_fastboot(char *out, unsigned cap)
-{
-	static const char cmd[] = "bootonce-bootloader";
-	uint64_t first = 0, last = 0;
-	int rc = 0;
-
-	if (out != nullptr && cap != 0) {
-		out[0] = 0;
-	}
-	if (!j606f_ready || !j606f_gate) {
-		return -1;
-	}
-	if (!j606f_writable) {
-		return -2;
-	}
-	IOLockLock(j606f_gate);
-	if (!j606f_gpt_find("misc", &first, &last)) {
-		rc = -3;
-		goto done;
-	}
-	if (!j606f_io_blocks(first, 1, j606f_bcb_block, false)) {
-		rc = -4;
-		goto done;
-	}
-	memset(j606f_bcb_block, 0, 32);
-	memcpy(j606f_bcb_block, cmd, sizeof(cmd) - 1);
-	if (!j606f_io_blocks(first, 1, j606f_bcb_block, true)) {
-		rc = -5;
-		goto done;
-	}
-	/* Flush the UFS write cache so the command survives the immediate
-	 * PSCI reset (SYNCHRONIZE CACHE(10)). */
-	{
-		uint8_t sc_cdb[10] = { 0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-		(void)j606f_command(0, sc_cdb, 10, 0, 0);
-	}
-	if (!j606f_io_blocks(first, 1, j606f_bcb_block, false)) {
-		rc = -6;
-		goto done;
-	}
-	if (memcmp(j606f_bcb_block, cmd, sizeof(cmd) - 1) != 0) {
-		rc = -7;
-	}
-done:
-	if (out != nullptr && cap != 0) {
-		snprintf(out, cap, "misc=%llu rc=%d", (unsigned long long)first, rc);
-	}
-	IOLockUnlock(j606f_gate);
-	return rc;
 }
 
 // Parse the SHNGROOT manifest written by `unixnu build userdata` at LBA 0 of
