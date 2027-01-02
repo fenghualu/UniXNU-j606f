@@ -492,7 +492,8 @@ j606f_buttons_diag(char *out, unsigned cap)
 	if (out == 0 || cap < 24u) {
 		return 0u;
 	}
-	if (!jb_btn_launched && j606f_pon_state[0] == 0u &&
+	if (!jb_btn_launched && !jb_spmi.ready &&
+	    j606f_pon_state[0] == 0u &&
 	    j606f_pon_state[1] == 0u && j606f_pon_state[2] == 0u &&
 	    j606f_pon_state[3] == 0u && j606f_pon_state[4] == 0u) {
 		out[0] = 0;
